@@ -1,0 +1,1566 @@
+<!doctype html>
+<!-- Лаунчер iDelta: показывается при запуске приложения (arch.mm, WKWebView) до выбора глав Deltarune.
+     На ПК открывается в браузере как предпросмотр: «Играть» показывает заглушку вместо игры.
+     Связь с приложением: window.webkit.messageHandlers.idelta.postMessage({cmd, ...}),
+     приложение вызывает window.iDeltaInit({settings, deviceRu, version}) после загрузки страницы. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>iDelta</title>
+<style>
+  :root {
+    --bg: #0b0b0f;
+    --bg2: #15151c;
+    --card: rgba(255,255,255,0.06);
+    --card-line: rgba(255,255,255,0.09);
+    --text: #f4f4f7;
+    --muted: rgba(244,244,247,0.55);
+    --accent: #ffffff;
+    --yellow: #ffd84a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  /* Фон — арт главы 5. Слева (где меню и яркое солнце) плотное затемнение, к персонажам справа — почти прозрачно;
+     снизу — затемнение под подпись авторов */
+  body { background: #0b0b0f url("launcher_bg.jpg") 62% center / cover no-repeat; }
+  body.bg-light::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background: linear-gradient(90deg, rgba(8,6,14,0.78) 0%, rgba(8,6,14,0.55) 40%, rgba(8,6,14,0.08) 75%, rgba(8,6,14,0) 100%); }
+  .shade { position: absolute; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(90deg, rgba(8,6,14,0.92) 0%, rgba(8,6,14,0.82) 30%, rgba(8,6,14,0.45) 55%, rgba(8,6,14,0.08) 80%, rgba(8,6,14,0) 100%),
+      linear-gradient(0deg, rgba(8,6,14,0.75) 0%, rgba(8,6,14,0) 28%); }
+
+  .screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-start;
+    padding: max(16px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+  .home { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: min(340px, 46%); min-width: 260px; margin-left: 4%;
+    max-height: calc(100% - 34px); overflow-y: auto; overflow-x: hidden; scrollbar-width: none; padding-bottom: 4px; }
+  .home::-webkit-scrollbar { display: none; }
+  .logo { display: flex; align-items: center; gap: 12px; }
+  .logo-mark { width: 44px; height: 44px; border-radius: 12px; background: rgba(20,18,28,0.6); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    border: 1px solid var(--card-line); display: grid; place-items: center; }
+  .logo-mark svg { width: 24px; height: 24px; }
+  h1 { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.03em; text-shadow: 0 2px 16px rgba(0,0,0,0.6); }
+  .subtitle { color: rgba(244,244,247,0.72); font-size: 14px; margin-bottom: 18px; letter-spacing: 0.01em; text-shadow: 0 1px 8px rgba(0,0,0,0.7); }
+
+  .btn { width: 100%; border: 0; border-radius: 14px; font: inherit; font-size: 17px; font-weight: 600; padding: 15px 18px;
+    cursor: pointer; transition: transform .12s ease, opacity .12s ease, background .2s ease; }
+  .btn:active { transform: scale(0.97); opacity: 0.85; }
+  .btn-primary { background: var(--accent); color: #0b0b0f; box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
+  .btn-update { background: #ffd84a; color: #1a1020; margin-top: 8px; font-size: 15px; padding: 12px 16px; box-shadow: 0 6px 18px rgba(255,216,74,0.25); }
+  .btn-secondary { background: rgba(20,18,28,0.55); color: var(--text); border: 1px solid rgba(255,255,255,0.14); margin-top: 8px;
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .btn-row { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .btn svg { width: 18px; height: 18px; }
+
+  .footer { position: absolute; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom)); text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+    text-align: left; color: rgba(244,244,247,0.6); font-size: 11px; line-height: 1.5;
+    padding: 0 20px 0 calc(4% + max(24px, env(safe-area-inset-left))); }
+
+  /* Настройки — панель снизу */
+  .backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.5); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+  .backdrop.open { opacity: 1; pointer-events: auto; }
+  .sheet { position: absolute; left: 50%; bottom: 0; width: min(560px, 100%); max-height: 92%; transform: translate(-50%, 105%);
+    background: rgba(18,16,26,0.86); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    border-radius: 20px 20px 0 0; border: 1px solid var(--card-line); border-bottom: 0;
+    transition: transform .3s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column; }
+  .sheet.open { transform: translate(-50%, 0); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 8px; }
+  .sheet-head h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .close { border: 0; background: var(--card); color: var(--text); width: 30px; height: 30px; border-radius: 15px; font-size: 16px; cursor: pointer; }
+  .sheet-body { overflow-y: auto; padding: 4px 16px max(18px, env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
+  .group-title { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; margin: 14px 6px 6px; }
+  .group { background: var(--card); border: 1px solid var(--card-line); border-radius: 14px; overflow: hidden; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; min-height: 48px; }
+  .row + .row { border-top: 1px solid var(--card-line); }
+  .row-label { font-size: 15px; }
+  .row-hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+  .seg { display: flex; background: rgba(255,255,255,0.07); border-radius: 9px; padding: 2px; gap: 2px; flex-shrink: 0; }
+  .seg button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 7px; cursor: pointer; }
+  .seg button.on { background: rgba(255,255,255,0.9); color: #0b0b0f; font-weight: 600; }
+
+  .switch { position: relative; width: 50px; height: 30px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: rgba(255,255,255,0.16); border-radius: 15px; transition: background .2s ease; cursor: pointer; }
+  .switch span::after { content: ""; position: absolute; left: 2px; top: 2px; width: 26px; height: 26px; border-radius: 13px; background: #fff; transition: transform .2s ease; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  .switch input:checked + span { background: #34c759; }
+  .switch input:checked + span::after { transform: translateX(20px); }
+  .field { width: 100%; margin: 10px 0 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.06); color: var(--text); font: inherit; font-size: 15px; -webkit-user-select: text; user-select: text; }
+  .icon-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 12px; }
+  .icon-pick { background: none; border: 0; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; cursor: pointer;
+    color: var(--muted); font: inherit; font-size: 11.5px; }
+  .icon-pick img { width: 54px; height: 54px; border-radius: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.4); outline: 2px solid transparent; outline-offset: 2px; }
+  .icon-pick.on img { outline-color: #ffd84a; }
+  .icon-pick.on { color: var(--text); }
+  .bg-note { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin: 12px 0 0; }
+  .tr-on { color: #8fe3a1; font-size: 13px; font-weight: 600; padding: 6px 4px; white-space: nowrap; }
+  .chips { display: inline-flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .group-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .group-title-row .chips { margin-top: 0; }
+  .chip { border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: var(--muted); border-radius: 999px;
+    padding: 6px 12px; font: inherit; font-size: 13px; text-transform: none; letter-spacing: 0; cursor: pointer; }
+  .chip.on { background: var(--text); color: #111; border-color: var(--text); }
+  .mini.star { background: rgba(255,255,255,0.12); color: var(--text); min-width: 54px; }
+  .mini.star.on { background: #ffd54a; color: #111; }
+  .upd { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 8px; border-radius: 14px;
+    background: rgba(255,216,74,0.10); border: 1px solid rgba(255,216,74,0.32); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .upd-kind { width: 100%; color: #ffe27a; font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; margin: 0 2px 1px; }
+  .upd-btn { flex: 1 1 0; min-width: 0; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; background: rgba(20,18,28,0.6); color: var(--text);
+    font: inherit; font-size: 13.5px; font-weight: 600; padding: 9px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .upd-btn.main { flex: 1.4 1 0; background: #ffd84a; color: #1a1020; border-color: #ffd84a; }
+  .upd-btn:active { transform: scale(0.97); }
+  .upd-btn:disabled { opacity: 0.75; }
+  .upd-line { flex-wrap: nowrap; align-items: center; }
+  .upd-line .upd-kind { width: auto; flex: 1 1 auto; margin: 0 2px; }
+  .upd-line .upd-btn { flex: 0 0 auto; padding: 9px 14px; }
+  /* оба обновления на низком экране: подзаголовок прячем, чтобы всё влезло */
+  .play-row { width: 100%; display: flex; flex-direction: column; }
+  /* Новость канала — карточка справа внизу, поверх арта */
+  .news { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); width: min(300px, 38%);
+    background: rgba(14,12,20,0.72); border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 10px 30px 10px 12px; cursor: pointer;
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .news-k { color: #ffe27a; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 3px; }
+  .news-t { color: var(--text); font-size: 13px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .news-x { position: absolute; top: 4px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; padding: 2px 6px; }
+  @media (max-width: 600px) { .news { display: none; } }
+  .ch-row { width: 100%; display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
+  .ch-row:empty { display: none; }
+  /* iPhone X и новее в горизонтали (высота ~390): без подзаголовка — иначе строка глав наезжает на подпись внизу */
+  @media (max-height: 400px) { .subtitle { display: none; } .ch-row { margin-top: 6px; } }
+  .ch-row span { margin-right: auto; }
+  .ch-btn { width: 38px; height: 32px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(20,18,28,0.55);
+    color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .ch-btn.on { border-color: #ffd84a; color: #ffd84a; }
+  .ch-btn:active { transform: scale(0.94); }
+  /* низкий экран и есть обновления: «Настройки» — квадратной кнопкой рядом с «Играть», без подзаголовка;
+     два обновления — ещё и «Последнее сохранение» в одну строку */
+  @media (max-height: 420px) {
+    .home.has-upd .subtitle { display: none; }
+    .home.has-upd .ch-row { margin-top: 6px; }
+    .home.has-upd2 .ch-row { display: none; }
+    .home.has-upd .play-row { flex-direction: row; gap: 8px; }
+    .home.has-upd #open-settings { width: 52px; flex: 0 0 52px; margin-top: 0; padding-left: 0; padding-right: 0; }
+    .home.has-upd #settings-text { display: none; }
+    .home.has-upd2 #cont-top, .home.has-upd2 #cont-sub { display: none; }
+    .home.has-upd2 .continue { padding: 7px 12px; margin-bottom: 4px; }
+  }
+  .note { color: var(--muted); font-size: 12px; margin: 10px 6px 4px; line-height: 1.45; }
+
+  /* Заглушка игры (только предпросмотр на ПК) */
+  .stub { position: absolute; inset: 0; background: #000; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; }
+  .stub.open { display: flex; }
+  .stub-title { font-size: 20px; font-weight: 600; }
+  .stub-text { color: var(--muted); font-size: 14px; max-width: 420px; line-height: 1.5; }
+  .stub .btn { width: auto; padding: 12px 22px; }
+
+  /* Последнее сохранение */
+  .continue { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 10px;
+    background: rgba(20,18,28,0.55); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px;
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .continue[hidden] { display: none; }
+  .soul { width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px; background: rgba(255,216,74,0.16); display: grid; place-items: center; }
+  .soul svg { width: 16px; height: 16px; }
+  .cont-top { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .cont-main { font-size: 15px; font-weight: 600; margin-top: 1px; }
+  .cont-sub { font-size: 12px; color: rgba(244,244,247,0.7); margin-top: 1px; }
+
+  /* Кнопка «Сохранения» в правом верхнем углу */
+  .top-btns { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(18px, env(safe-area-inset-right)); display: flex; gap: 8px; }
+  .saves-btn { position: relative;
+    display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 12px; font: inherit; font-size: 14px; font-weight: 600;
+    color: var(--text); background: rgba(14,12,20,0.55); border: 1px solid rgba(255,255,255,0.14); cursor: pointer;
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: transform .12s ease, opacity .12s ease; }
+  .saves-btn:active { transform: scale(0.96); opacity: 0.85; }
+  .saves-btn svg { width: 17px; height: 17px; }
+  .badge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ff3b30;
+    color: #fff; font-size: 11px; font-style: normal; font-weight: 700; line-height: 18px; text-align: center; }
+  /* Почта: переписка */
+  .mail-list { display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 10px; }
+  .bubble { max-width: 82%; padding: 9px 12px; border-radius: 16px; font-size: 14.5px; line-height: 1.4; white-space: pre-wrap; word-wrap: break-word; }
+  .bubble small { display: block; font-size: 11px; opacity: 0.65; margin-bottom: 3px; }
+  .bubble.me { align-self: flex-end; background: #ffd84a; color: #1a1020; border-bottom-right-radius: 5px; }
+  .bubble.them { align-self: flex-start; background: rgba(255,255,255,0.1); color: var(--text); border-bottom-left-radius: 5px; }
+  .bubble.claude { background: rgba(120,140,255,0.18); }
+  /* ---- Первый запуск: установка из своих файлов игры ---- */
+  .setup { position: absolute; inset: 0; display: none; align-items: center; justify-content: flex-start;
+    padding: max(16px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+  .setup.open { display: flex; }
+  .panel { width: min(430px, 60%); min-width: 300px; margin-left: 4%; max-height: 100%; overflow-y: auto;
+    background: rgba(14,12,20,0.72); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; padding: 20px 20px 18px;
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .panel h2 { margin: 0 0 6px; font-size: 22px; letter-spacing: -0.02em; }
+  .panel p { margin: 0 0 14px; color: rgba(244,244,247,0.75); font-size: 14px; line-height: 1.45; }
+  .panel .btn + .btn { margin-top: 8px; }
+  .steps { margin: 0 0 14px; padding-left: 20px; color: rgba(244,244,247,0.85); font-size: 13.5px; line-height: 1.5; }
+  .steps b { color: var(--text); }
+  .link-btn { display: block; background: none; border: 0; color: rgba(244,244,247,0.6); font: inherit; font-size: 13px; margin-top: 8px; cursor: pointer; padding: 4px 0; text-align: left; }
+  .progress { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.1); overflow: hidden; margin: 6px 0 12px; }
+  .progress > i { display: block; height: 100%; width: 0; background: var(--yellow); transition: width .3s ease; }
+  .stage { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 5px 0; color: rgba(244,244,247,0.55); }
+  .stage.active { color: var(--text); }
+  .stage.done { color: rgba(244,244,247,0.8); }
+  .stage .dot { width: 18px; height: 18px; border-radius: 9px; border: 2px solid rgba(255,255,255,0.25); flex-shrink: 0; display: grid; place-items: center; font-size: 11px; }
+  .stage.active .dot { border-color: var(--yellow); }
+  .stage.done .dot { border-color: #34c759; background: #34c759; color: #0b0b0f; }
+  .dlinfo { font-size: 13px; color: rgba(244,244,247,0.85); margin: -6px 0 10px; font-variant-numeric: tabular-nums; }
+  .err { color: #ff6b6b; font-size: 13.5px; margin: 4px 0 10px; line-height: 1.4; }
+  /* визитка */
+  .card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+  .avatar { width: 52px; height: 52px; border-radius: 26px; background: linear-gradient(145deg, #ffd84a, #ff7a59); color: #1a1020;
+    display: grid; place-items: center; font-size: 24px; font-weight: 800; flex-shrink: 0; }
+  .card-name { font-size: 20px; font-weight: 700; }
+  .card-role { font-size: 13px; color: var(--muted); }
+  .contact { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; border-radius: 12px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); margin-bottom: 8px; }
+  .contact-l { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+  .contact-l small { display: block; color: var(--muted); font-size: 12px; }
+  .contact-ico { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff; flex-shrink: 0; }
+  .contact-ico svg { width: 18px; height: 18px; }
+  .mini { border: 0; border-radius: 9px; padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    background: rgba(255,255,255,0.9); color: #0b0b0f; flex-shrink: 0; }
+  .fade-in { animation: fade .5s ease both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (max-height: 420px) { h1 { font-size: 34px; } .subtitle { margin-bottom: 12px; } .btn { padding: 12px 16px; } }
+  /* Очень маленькие экраны (iPhone SE 1-го поколения, 568×320): всё компактнее, чтобы влезало без наложений */
+  @media (max-height: 340px) {
+    h1 { font-size: 28px; }
+    .logo-mark { width: 34px; height: 34px; border-radius: 10px; }
+    .subtitle { font-size: 12px; margin-bottom: 8px; }
+    .continue { padding: 6px 10px; margin-bottom: 6px; gap: 10px; }
+    .soul { width: 24px; height: 24px; }
+    .cont-top { font-size: 10px; } .cont-main { font-size: 13px; } .cont-sub { font-size: 11px; }
+    .btn { padding: 9px 14px; font-size: 15px; }
+    .btn-secondary { margin-top: 6px; }
+    .footer { font-size: 9.5px; bottom: 6px; }
+    .panel { padding: 14px 16px; border-radius: 16px; }
+    .panel h2 { font-size: 18px; }
+    .panel p { font-size: 12.5px; margin-bottom: 8px; }
+    .steps { font-size: 12px; margin-bottom: 8px; }
+    .stage { padding: 3px 0; font-size: 13px; }
+  }
+  /* Большие экраны (iPad, раскрытые «раскладушки»): всё крупнее, чтобы не терялось */
+  @media (min-height: 700px) and (min-width: 900px) {
+    .home, .panel, .top-btns, .footer, .sheet { zoom: 1.4; }
+  }
+</style>
+</head>
+<body>
+  <div class="shade"></div>
+  <div class="screen">
+    <div class="home fade-in">
+      <div class="logo">
+        <div class="logo-mark">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 21 20H3L12 3Z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v5" stroke="#ffd84a" stroke-width="2" stroke-linecap="round"/></svg>
+        </div>
+        <h1>iDelta</h1>
+      </div>
+      <div class="subtitle" id="subtitle"></div>
+      <div class="continue" id="continue" hidden>
+        <div class="soul"><svg viewBox="0 0 16 16" fill="#ff2d2d"><path d="M8 14.5 1.6 8.2A3.8 3.8 0 0 1 8 3.4a3.8 3.8 0 0 1 6.4 4.8Z"/></svg></div>
+        <div><div class="cont-top" id="cont-top"></div><div class="cont-main" id="cont-main"></div><div class="cont-sub" id="cont-sub"></div></div>
+      </div>
+      <div class="play-row">
+      <button class="btn btn-primary" id="play">
+        <span class="btn-row"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"/></svg><span id="play-text"></span></span>
+      </button>
+      <button class="btn btn-secondary" id="open-settings">
+        <span class="btn-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span id="settings-text"></span></span>
+      </button>
+      </div>
+      <div class="ch-row" id="ch-row"></div>
+      <div id="updates" style="width:100%"></div>
+    </div>
+    <div class="footer" id="footer"></div>
+    <div class="news" id="news" hidden><button class="news-x" id="news-x" aria-label="×">×</button><div class="news-k" id="news-k"></div><div class="news-t" id="news-t"></div></div>
+    <div class="top-btns fade-in">
+    <button class="saves-btn" id="open-mail">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>
+      <span id="mail-text"></span><i class="badge" id="mail-badge" hidden></i>
+    </button>
+    <button class="saves-btn" id="open-saves">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+      <span id="saves-text"></span>
+    </button>
+    </div>
+  </div>
+
+  <!-- Первый запуск: установка из своих файлов игры -->
+  <div class="setup" id="setup">
+    <div class="panel fade-in" id="setup-panel"></div>
+  </div>
+  <div class="backdrop" id="backdrop"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-head"><h2 id="sheet-title"></h2><button class="close" id="close" aria-label="Close">✕</button></div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
+
+  <div class="stub" id="stub">
+    <div class="stub-title" id="stub-title"></div>
+    <div class="stub-text" id="stub-text"></div>
+    <button class="btn btn-secondary" id="stub-back"></button>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.idelta;
+  var state = {
+    version: "",
+    deviceRu: /^(ru|uk|be)/i.test(navigator.language || ""),
+    deviceLang: (navigator.language || "en").slice(0, 2).toLowerCase(),
+    steam: bridge ? "" : "l3toxin",
+    translation: "", canTranslate: !bridge, translationMsg: "",
+    icon: "", iconsSupported: !bridge,
+    translations: bridge ? [] : [{ id: "t1", name: "Русский", lang: "ru", desc: "Перевод на русский язык\nот Ленивой выхухоли", active: true },
+                                 { id: "t2", name: "Русский (альтернативный)", lang: "ru", desc: "Другой перевод", active: false }],   // свой перевод игры (папка lang из .zip)   // сохранённый вход Steam (имя); на ПК — пример
+    settings: { lang: "auto", uilang: "auto", style: 0, dpad: 0, haptics: 0, fps: 0, gamepad: 1, pause: 0, relaunch: 0 },
+    // сохранения: [{ch, slot, name, time (сек в игре), date (мс)}]; на ПК — пример
+    saves: bridge ? [] : [
+      { ch: 5, slot: 0, name: "Kris", time: 805183 / 30, date: Date.now() - 3600e3 * 5 },
+      { ch: 4, slot: 0, name: "Kris", time: 305135 / 30, date: Date.now() - 86400e3 * 3 },
+      { ch: 2, slot: 0, name: "Kris", time: 56884 / 30, date: Date.now() - 86400e3 * 9 }
+    ]
+  };
+
+  var T = {
+    ru: {
+      subtitle: "DELTARUNE на iPhone", play: "Играть", settings: "Настройки", settingsTitle: "Настройки",
+      footer: "Порт — Letoxin с Claude Code",
+      gLang: "Язык", lang: "Язык игры", langHint: "Меняется после перезапуска приложения", auto: "Авто",
+      gControls: "Управление", style: "Вид кнопок", styles: ["Пиксели", "Цветные", "Гладкие", "Контур"],
+      dpad: "Стрелочки вместо джойстика", haptics: "Вибрация при нажатии", gamepad: "Геймпад",
+      gamepadHint: "Экранные кнопки прячутся, пока он подключён",
+      gOther: "Другое", fps: "FPS и заряд на экране", pause: "Пауза при сворачивании",
+      relaunch: "Авто-перезапуск при смене главы", relaunchHint: "Только джейлбрейк или TrollStore",
+      note: "Расположение и размер кнопок, переназначение клавиш, курсор и микрофон настраиваются в игре — шестерёнка в левом верхнем углу.",
+      lastSave: "Последнее сохранение", chapter: "Глава", total: "в игре", noSaves: "нет сохранений", ago: ["сегодня", "вчера", "дн. назад"], hours: "ч", minutes: "мин",
+      chTitles: ["Начало", "Кибермир", "Поздняя ночь", "Пророчество", "Праздник"],
+      saves: "Сохранения", savesStubTitle: "Откроется папка с сохранениями", savesStubText: "На iPhone эта кнопка открывает «Файлы» → «На iPhone» → iDelta: там лежат сохранения игры, их можно скопировать или заменить.",
+      stubTitle: "Здесь запустится Deltarune", stubText: "Это предпросмотр лаунчера на компьютере. На iPhone кнопка «Играть» открывает выбор глав.", back: "Назад",
+      install: "Установить", update: "Обновить", trollStub: "На iPhone откроется TrollStore и установит обновление.", appUpdateKind: "Лаунчер", gameUpdateKind: "Порт (файлы игры)", ipaDownload: "Скачать .ipa", ipaLoading: "Скачивается", mb: "МБ", ipaDone: "Скачано — сохраните или поделитесь", ipaRetry: "нажмите, чтобы повторить", ipaStub: "На iPhone откроется окно «Поделиться»: «Сохранить в Файлы», TrollStore, AirDrop.",
+      appUpdate: "Доступно обновление", appUpdateStub: "На iPhone эта кнопка ставит новую версию iDelta: iOS спросит «Установить».", gameUpdate: "Обновить игру до", gameUpdateStub: "На iPhone скачаются только изменившиеся части игры.",
+      gCloud: "Облако", autoBackup: "Авто-бэкап сохранений", autoBackupHint: "после игры сохранения сами уходят в облако (приватно) — восстановить в «Сохранения» → «Мои»", autoBackupSteam: "нужен вход через Steam (ниже)", autoBackupLast: "последний: {d} — восстановить в «Сохранения» → «Мои»", news: "Новости канала",
+      gHelp: "Помощь", repPlaceholder: "Что случилось? Например: в главе 3 пропал звук после боя", repSend: "Сообщить об ошибке", repHint: "Вместе с текстом отправится лог приложения (что делала iDelta) и модель телефона — по ним проще найти ошибку.", repDone: "отчёт отправлен, спасибо!",
+      gIcon: "Значок приложения", icons: ["Классика", "Тёмная", "Душа", "Глава 1", "Глава 2", "Глава 3", "Глава 4", "Глава 5"],
+      mail: "Почта", mailTitle: "Почта", mailEmpty: "Пока пусто. Напишите вопрос или о баге — автор iDelta (или Claude — ИИ-ассистент автора) ответит прямо сюда.", mailMe: "Вы", mailPlaceholder: "Ваше сообщение…", mailSend: "Отправить", mailHint: "Ответ придёт сюда и уведомлением. Отчёты об ошибках из «Настройки → Помощь» тоже здесь.",
+      toChapter: "Сразу в главу", toChapterStub: "На iPhone откроется эта глава, минуя меню выбора глав.",
+      gVariants: "Версии игры", vTitle: "Создать версию из папки игры", vCreate: "Выбрать папку", vHint: "папка DELTARUNE с другим русификатором или модом: изменённые главы соберёт сервер (нужен вход Steam), остальное скопируется. Оригинал не удаляется", vOriginal: "Оригинал", vOriginalHint: "игра как установлена", vRebuilt: "пересобрано", vMenu: "меню", vFiles: "своих файлов: {n}", vDone: "версия «{name}» готова — нажмите «Включить»",
+      gGame: "Игра", verifyTitle: "Файлы игры", verify: "Проверить", verifying: "проверяю…", verifyHint: "проверить, что все файлы на месте и целые", verifyOk: "всё в порядке ({n} файлов)", verifyBad: "повреждено или нет файлов: {n} (частей: {p})", verifyNoList: "проверка заработает после «Обновить игру» до новой версии", repair: "Починить", repairStub: "На iPhone заново скачаются только испорченные части игры.",
+      trUse: "Включить", trOn: "включён", trOriginal: "оригинал без перевода", trTitle: "Перевод игры", trInstall: "Установить", trZip: "Из .zip", trFolder: "Из папки", trRemove: "Удалить", trNone: "не установлен — выберите .zip или папку с игрой и русификатором (или папку lang)", trBusy: "устанавливается…", trApply: "выбранный включится при следующем запуске игры",
+      public: "Публичные", private: "Приватные", pubHint: "Увидят все игроки iDelta и смогут поставить звезду.", privHint: "Видны только вам (вход через Steam) — облачная копия, можно забрать на другой iPhone.", shareMinePriv: "Сохранить приватно на сервер", mySaves: "Мои сохранения", popular: "Популярные", newest: "Новые", star: "Звезда", starLogin: "чтобы ставить звёзды, войдите через Steam в настройках", privLogin: "для приватных сохранений войдите через Steam в настройках", netError: "нет связи с сервером",
+      savesTitle: "Сохранения", savesFolder: "Открыть папку с сохранениями", shareName: "Название (например: глава 5, перед боссом)", shareMine: "Поделиться своими сохранениями", playersSaves: "Сохранения игроков", loading: "загрузка…", noShared: "пока никто не поделился", chapters: "главы", import: "Импорт", importNote: "Перед импортом ваши текущие сохранения копируются в папку iDelta_saves_backup — их можно вернуть.", working: "подождите…", uploaded: "сохранения загружены на сервер", imported: "импортировано файлов: {n}. Старые сохранения — в iDelta_saves_backup/{b}", serverFull: "Сервер переполнен. Попробуйте позже.",
+      uilang: "Язык лаунчера", notSigned: "не выполнен вход", logout: "Выйти"
+    },
+    en: {
+      subtitle: "DELTARUNE on iPhone", play: "Play", settings: "Settings", settingsTitle: "Settings",
+      footer: "Port — Letoxin with Claude Code",
+      gLang: "Language", lang: "Game language", langHint: "Applies after restarting the app", auto: "Auto",
+      gControls: "Controls", style: "Button style", styles: ["Pixel", "Colored", "Smooth", "Outline"],
+      dpad: "Arrows instead of joystick", haptics: "Vibrate on press", gamepad: "Gamepad",
+      gamepadHint: "On-screen buttons hide while it's connected",
+      gOther: "Other", fps: "FPS and battery on screen", pause: "Pause when minimized",
+      relaunch: "Auto-restart on chapter switch", relaunchHint: "Jailbreak or TrollStore only",
+      note: "Button layout and size, key remapping, cursor and microphone are set in game — the gear in the top left corner.",
+      lastSave: "Last save", chapter: "Chapter", total: "played", noSaves: "no saves", ago: ["today", "yesterday", "days ago"], hours: "h", minutes: "min",
+      chTitles: ["The Beginning", "A Cyber's World", "Late Night", "Prophecy", "Festival Day"],
+      saves: "Saves", savesStubTitle: "The saves folder would open", savesStubText: "On iPhone this opens Files > On My iPhone > iDelta, where the game saves are. You can copy or replace them there.",
+      stubTitle: "Deltarune would start here", stubText: "This is a preview of the launcher on a computer. On iPhone, Play opens the chapter select.", back: "Back",
+      install: "Install", update: "Update", trollStub: "On iPhone TrollStore opens and installs the update.", appUpdateKind: "Launcher", gameUpdateKind: "Port (game files)", ipaDownload: "Download .ipa", ipaLoading: "Downloading", mb: "MB", ipaDone: "Downloaded — save or share it", ipaRetry: "tap to retry", ipaStub: "On iPhone the Share sheet opens: Save to Files, TrollStore, AirDrop.",
+      appUpdate: "Update available", appUpdateStub: "On iPhone this installs the new iDelta version: iOS will ask to install it.", gameUpdate: "Update the game to", gameUpdateStub: "On iPhone only the changed parts of the game are downloaded.",
+      gCloud: "Cloud", autoBackup: "Auto-backup saves", autoBackupHint: "after playing, saves go to the cloud by themselves (private) — restore in Saves → My saves", autoBackupSteam: "requires Steam sign-in (below)", autoBackupLast: "last: {d} — restore in Saves → My saves", news: "Channel news",
+      gHelp: "Help", repPlaceholder: "What happened? E.g. in chapter 3 the sound disappeared after a battle", repSend: "Report a bug", repHint: "The app log (what iDelta was doing) and the phone model are sent with your text — they help find the bug.", repDone: "report sent, thank you!",
+      gIcon: "App icon", icons: ["Classic", "Dark", "Soul", "Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4", "Chapter 5"],
+      mail: "Mail", mailTitle: "Mail", mailEmpty: "Nothing yet. Ask a question or report a bug — the iDelta author (or Claude, the author's AI assistant) will reply right here.", mailMe: "You", mailPlaceholder: "Your message…", mailSend: "Send", mailHint: "Replies come here and as a notification. Bug reports from Settings → Help are here too.",
+      toChapter: "Jump to chapter", toChapterStub: "On iPhone this chapter opens directly, skipping the chapter menu.",
+      gVariants: "Game versions", vTitle: "Create a version from a game folder", vCreate: "Choose folder", vHint: "a DELTARUNE folder with another translation or a mod: changed chapters are rebuilt by the server (Steam sign-in needed), the rest is copied. The original stays", vOriginal: "Original", vOriginalHint: "the game as installed", vRebuilt: "rebuilt", vMenu: "menu", vFiles: "own files: {n}", vDone: "version “{name}” is ready — tap “Use”",
+      gGame: "Game", verifyTitle: "Game files", verify: "Check", verifying: "checking…", verifyHint: "check that all files are present and intact", verifyOk: "all good ({n} files)", verifyBad: "damaged or missing files: {n} (parts: {p})", verifyNoList: "available after updating the game to a newer version", repair: "Repair", repairStub: "On iPhone only the damaged parts are downloaded again.",
+      trUse: "Use", trOn: "active", trOriginal: "original, no translation", trTitle: "Game translation", trInstall: "Install", trZip: "From .zip", trFolder: "From folder", trRemove: "Remove", trNone: "not installed — choose a .zip or a folder of the game with a translation (or its lang folder)", trBusy: "installing…", trApply: "the chosen one applies next time the game starts",
+      public: "Public", private: "Private", pubHint: "All iDelta players will see them and can star them.", privHint: "Only you can see them (Steam sign-in): a cloud copy you can restore on another iPhone.", shareMinePriv: "Save privately to the server", mySaves: "My saves", popular: "Popular", newest: "New", star: "Star", starLogin: "sign in with Steam in settings to star saves", privLogin: "sign in with Steam in settings for private saves", netError: "no connection to the server",
+      savesTitle: "Saves", savesFolder: "Open the saves folder", shareName: "Name (e.g. chapter 5, before the boss)", shareMine: "Share my saves", playersSaves: "Players' saves", loading: "loading…", noShared: "nobody has shared yet", chapters: "chapters", import: "Import", importNote: "Before importing, your current saves are copied to iDelta_saves_backup so you can restore them.", working: "please wait…", uploaded: "saves uploaded to the server", imported: "files imported: {n}. Old saves are in iDelta_saves_backup/{b}", serverFull: "The server is full. Please try again later.",
+      uilang: "Launcher language", notSigned: "not signed in", logout: "Sign out"
+    },
+    es: {
+      subtitle: "DELTARUNE en iPhone", play: "Jugar", settings: "Ajustes", settingsTitle: "Ajustes",
+      footer: "Port — Letoxin con Claude Code",
+      gLang: "Idioma", lang: "Idioma del juego", langHint: "Se aplica al reiniciar la app", auto: "Auto",
+      gControls: "Controles", style: "Estilo de botones", styles: ["Píxel", "Colores", "Suaves", "Contorno"],
+      dpad: "Flechas en vez de joystick", haptics: "Vibrar al pulsar", gamepad: "Mando",
+      gamepadHint: "Los botones en pantalla se ocultan mientras está conectado",
+      gOther: "Otros", fps: "FPS y batería en pantalla", pause: "Pausar al minimizar",
+      relaunch: "Reinicio automático al cambiar de capítulo", relaunchHint: "Solo jailbreak o TrollStore",
+      note: "La posición y el tamaño de los botones, la reasignación de teclas, el cursor y el micrófono se ajustan en el juego: el engranaje arriba a la izquierda.",
+      lastSave: "Última partida", chapter: "Capítulo", total: "jugado", noSaves: "sin partidas", ago: ["hoy", "ayer", "días atrás"], hours: "h", minutes: "min",
+      chTitles: ["El comienzo", "Un mundo cibernético", "Noche tardía", "Profecía", "Día de fiesta"],
+      saves: "Partidas", savesStubTitle: "Se abriría la carpeta de partidas", savesStubText: "En iPhone abre Archivos > En mi iPhone > iDelta, donde están las partidas. Puedes copiarlas o reemplazarlas.",
+      stubTitle: "Aquí empezaría Deltarune", stubText: "Esto es una vista previa del lanzador en el ordenador. En iPhone, Jugar abre la selección de capítulos.", back: "Atrás",
+      install: "Instalar", update: "Actualizar", trollStub: "En iPhone se abre TrollStore e instala la actualización.", appUpdateKind: "Lanzador", gameUpdateKind: "Port (archivos del juego)", ipaDownload: "Descargar .ipa", ipaLoading: "Descargando", mb: "MB", ipaDone: "Descargado: guárdalo o compártelo", ipaRetry: "toca para reintentar", ipaStub: "En iPhone se abre Compartir: Guardar en Archivos, TrollStore, AirDrop.",
+      appUpdate: "Actualización disponible", appUpdateStub: "En iPhone instala la nueva versión de iDelta: iOS preguntará si instalarla.", gameUpdate: "Actualizar el juego a", gameUpdateStub: "En iPhone solo se descargan las partes del juego que cambiaron.",
+      gCloud: "Nube", autoBackup: "Copia automática", autoBackupHint: "tras jugar, las partidas se suben solas a la nube (privado) — restaurar en Partidas → Mis partidas", autoBackupSteam: "requiere iniciar sesión con Steam (abajo)", autoBackupLast: "última: {d} — restaurar en Partidas → Mis partidas", news: "Noticias del canal",
+      gHelp: "Ayuda", repPlaceholder: "¿Qué pasó? Ej.: en el capítulo 3 desapareció el sonido tras una batalla", repSend: "Informar de un error", repHint: "Con tu texto se envía el registro de la app y el modelo del teléfono: ayudan a encontrar el error.", repDone: "informe enviado, ¡gracias!",
+      gIcon: "Icono de la app", icons: ["Clásico", "Oscuro", "Alma", "Capítulo 1", "Capítulo 2", "Capítulo 3", "Capítulo 4", "Capítulo 5"],
+      mail: "Correo", mailTitle: "Correo", mailEmpty: "Aún vacío. Haz una pregunta o informa de un error: el autor de iDelta (o Claude, asistente de IA del autor) responderá aquí.", mailMe: "Tú", mailPlaceholder: "Tu mensaje…", mailSend: "Enviar", mailHint: "Las respuestas llegan aquí y como notificación. Los informes de errores de Ajustes → Ayuda también están aquí.",
+      toChapter: "Ir al capítulo", toChapterStub: "En iPhone se abre este capítulo directamente, sin el menú de capítulos.",
+      gVariants: "Versiones del juego", vTitle: "Crear una versión desde una carpeta", vCreate: "Elegir carpeta", vHint: "una carpeta DELTARUNE con otra traducción o un mod: el servidor recompila los capítulos cambiados (requiere Steam), el resto se copia. El original se conserva", vOriginal: "Original", vOriginalHint: "el juego tal como está instalado", vRebuilt: "recompilado", vMenu: "menú", vFiles: "archivos propios: {n}", vDone: "la versión «{name}» está lista: pulsa «Activar»",
+      gGame: "Juego", verifyTitle: "Archivos del juego", verify: "Comprobar", verifying: "comprobando…", verifyHint: "comprobar que todos los archivos estén completos", verifyOk: "todo bien ({n} archivos)", verifyBad: "archivos dañados o faltantes: {n} (partes: {p})", verifyNoList: "disponible tras actualizar el juego a una versión nueva", repair: "Reparar", repairStub: "En iPhone solo se descargan de nuevo las partes dañadas.",
+      trUse: "Activar", trOn: "activa", trOriginal: "original, sin traducción", trTitle: "Traducción del juego", trInstall: "Instalar", trZip: "Desde .zip", trFolder: "Desde carpeta", trRemove: "Quitar", trNone: "no instalada: elige un .zip o una carpeta del juego con traducción (o su carpeta lang)", trBusy: "instalando…", trApply: "la elegida se aplica la próxima vez que inicies el juego",
+      public: "Públicas", private: "Privadas", pubHint: "Todos los jugadores de iDelta las verán y podrán darles estrella.", privHint: "Solo tú las ves (inicio con Steam): copia en la nube para otro iPhone.", shareMinePriv: "Guardar en privado en el servidor", mySaves: "Mis partidas", popular: "Populares", newest: "Nuevas", star: "Estrella", starLogin: "inicia sesión con Steam en ajustes para dar estrellas", privLogin: "inicia sesión con Steam en ajustes para partidas privadas", netError: "sin conexión con el servidor",
+      savesTitle: "Partidas", savesFolder: "Abrir la carpeta de partidas", shareName: "Nombre (p. ej.: capítulo 5, antes del jefe)", shareMine: "Compartir mis partidas", playersSaves: "Partidas de jugadores", loading: "cargando…", noShared: "nadie ha compartido todavía", chapters: "capítulos", import: "Importar", importNote: "Antes de importar, tus partidas actuales se copian en iDelta_saves_backup para poder recuperarlas.", working: "espera…", uploaded: "partidas subidas al servidor", imported: "archivos importados: {n}. Las partidas antiguas están en iDelta_saves_backup/{b}", serverFull: "El servidor está lleno. Inténtalo más tarde.",
+      uilang: "Idioma del lanzador", notSigned: "sin sesión", logout: "Cerrar sesión"
+    }
+  };
+
+  // Язык интерфейса лаунчера (не игры): настройка «Язык лаунчера» или язык устройства
+  // предпросмотр на ПК: ?lang=en — язык лаунчера для скриншотов сайта
+  var PREVIEW_LANG = !bridge && (/[?&]lang=(en|ru|es)/.exec(location.search) || [])[1];
+  function uiLang() {
+    if (PREVIEW_LANG) return PREVIEW_LANG;
+    var l = state.settings.uilang;
+    if (l === "ru" || l === "en" || l === "es") return l;
+    var d = state.deviceLang || "en";
+    if (d === "ru" || d === "uk" || d === "be") return "ru";
+    if (d === "es") return "es";
+    return "en";
+  }
+  function t(k) { return T[uiLang()][k]; }
+  // формат дат — по языку лаунчера, а не системы
+  function loc() { return { ru: "ru-RU", es: "es-ES" }[uiLang()] || "en-US"; }
+  function $(id) { return document.getElementById(id); }
+
+  function send(msg) {
+    if (bridge) bridge.postMessage(msg);
+  }
+  function set(key, value) {
+    state.settings[key] = value;
+    send({ cmd: "set", key: key, value: value });
+    render();
+  }
+
+  function seg(options, current, onPick) {
+    var el = document.createElement("div");
+    el.className = "seg";
+    options.forEach(function (o) {
+      var b = document.createElement("button");
+      b.textContent = o.label;
+      if (o.value === current) b.className = "on";
+      b.onclick = function () { onPick(o.value); };
+      el.appendChild(b);
+    });
+    return el;
+  }
+  function toggle(on, onChange) {
+    var l = document.createElement("label");
+    l.className = "switch";
+    var i = document.createElement("input");
+    i.type = "checkbox";
+    i.checked = !!on;
+    i.onchange = function () { onChange(i.checked ? 1 : 0); };
+    l.appendChild(i);
+    l.appendChild(document.createElement("span"));
+    return l;
+  }
+  function row(label, hint, control) {
+    var r = document.createElement("div");
+    r.className = "row";
+    var left = document.createElement("div");
+    var a = document.createElement("div");
+    a.className = "row-label";
+    a.textContent = label;
+    left.appendChild(a);
+    if (hint) {
+      var h = document.createElement("div");
+      h.className = "row-hint";
+      h.textContent = hint;
+      left.appendChild(h);
+    }
+    r.appendChild(left);
+    r.appendChild(control);
+    return r;
+  }
+  function group(title, rows) {
+    var frag = document.createDocumentFragment();
+    var g = document.createElement("div");
+    g.className = "group-title";
+    g.textContent = title;
+    frag.appendChild(g);
+    var box = document.createElement("div");
+    box.className = "group";
+    rows.forEach(function (r) { box.appendChild(r); });
+    frag.appendChild(box);
+    return frag;
+  }
+
+  // «Сообщить об ошибке»: текст игрока + лог приложения — в бот админам
+  var report = { busy: false, msg: "", text: "" };
+  function reportBox() {
+    var box = document.createElement("div");
+    box.style.padding = "12px";
+    var ta = document.createElement("textarea");
+    ta.className = "field";
+    ta.rows = 3;
+    ta.maxLength = 2000;
+    ta.placeholder = t("repPlaceholder");
+    ta.value = report.text;
+    ta.style.resize = "vertical";
+    ta.style.marginTop = "0";
+    ta.oninput = function () { report.text = ta.value; };
+    box.appendChild(ta);
+    var send_ = button("btn-secondary", report.busy ? t("working") : "🐞 " + t("repSend"), function () {
+      if (report.busy) return;
+      report.busy = true; report.msg = ""; renderSettings();
+      if (bridge) send({ cmd: "report", text: report.text });
+      else setTimeout(function () { window.iDeltaReport({ ok: true }); }, 800);
+    });
+    send_.style.marginTop = "0";
+    box.appendChild(send_);
+    var n = document.createElement("div");
+    n.className = "note";
+    n.style.margin = "8px 2px 0";
+    n.textContent = report.msg || t("repHint");
+    box.appendChild(n);
+    return box;
+  }
+  window.iDeltaReport = function (r) {
+    report.busy = false;
+    if (r.ok) { report.msg = "✅ " + t("repDone"); report.text = ""; }
+    else report.msg = "⚠ " + (r.error || "");
+    if (sheetMode === "settings") renderSettings();
+  };
+
+  // Значок приложения на выбор (setAlternateIconName); превью — те же файлы, что в приложении
+  var ICONS = ["", "dark", "soul", "ch1", "ch2", "ch3", "ch4", "ch5"];
+  function iconSrc(n) {
+    if (!n) return "launcher_icon_classic.png";
+    return (bridge ? "" : "icons/") + "AltIcon-" + n + "@2x.png";
+  }
+  function iconPicker() {
+    var wrap = document.createElement("div");
+    wrap.className = "icon-grid";
+    ICONS.forEach(function (n) {
+      var b = document.createElement("button");
+      b.className = "icon-pick" + ((state.icon || "") === n ? " on" : "");
+      b.title = t("icons")[ICONS.indexOf(n)];
+      var img = document.createElement("img");
+      img.src = iconSrc(n);
+      img.alt = b.title;
+      b.appendChild(img);
+      var cap = document.createElement("span");
+      cap.textContent = b.title;
+      b.appendChild(cap);
+      b.onclick = function () {
+        if ((state.icon || "") === n) return;
+        if (bridge) send({ cmd: "setIcon", name: n }); else window.iDeltaIcon(true, n);
+      };
+      wrap.appendChild(b);
+    });
+    return wrap;
+  }
+  window.iDeltaIcon = function (ok, n) { if (ok) state.icon = n; renderSettings(); };
+
+  // «Версии игры»: оригинал + свои версии (другой русификатор / мод: изменённые главы собирает сервер)
+  var variant = { busy: false, text: "", pct: 0, msg: "" };
+  function variantRows() {
+    var frag = document.createDocumentFragment();
+    var list = state.variants || [];
+    var add = trBox();
+    if (!variant.busy) add.appendChild(trButton(t("vCreate"), function () {
+      variant.msg = "";
+      if (bridge) send({ cmd: "createVariant" });
+      else {
+        var p = 0, tm = setInterval(function () {
+          p += 12;
+          if (p >= 100) { clearInterval(tm); window.iDeltaVariant({ done: true, name: "Русский (другой)", list: list.concat([{ id: "v" + (list.length + 1), name: "Русский (другой)", files: 214, chapters: ["chapter3", "chapter4"], active: false }]) }); }
+          else window.iDeltaVariant({ busy: true, text: p < 40 ? "сравниваю файлы: " + p * 10 : p < 70 ? "отправляю на сервер: " + p + " из 260 МБ" : "сервер собирает главы… (" + (p - 60) * 3 + " с)", pct: p });
+        }, 500);
+      }
+    }));
+    var hint = variant.busy ? "⏳ " + variant.text + " · " + Math.round(variant.pct) + "%" : variant.msg || t("vHint");
+    frag.appendChild(row(t("vTitle"), hint, add));
+    if (!list.length) return frag;
+    var anyActive = list.some(function (x) { return x.active; });
+    var orig = trBox();
+    orig.appendChild(anyActive ? trButton(t("trUse"), function () { vSend({ cmd: "activateVariant", id: "" }, ""); })
+      : el('<span class="tr-on">✓ ' + t("trOn") + "</span>"));
+    frag.appendChild(row(t("vOriginal"), t("vOriginalHint"), orig));
+    list.forEach(function (x) {
+      var b = trBox();
+      b.appendChild(x.active ? el('<span class="tr-on">✓ ' + t("trOn") + "</span>") : trButton(t("trUse"), function () { vSend({ cmd: "activateVariant", id: x.id }, x.id); }));
+      b.appendChild(trButton("🗑", function () { vSend({ cmd: "deleteVariant", id: x.id }, null, x.id); }, true));
+      var ch = (x.chapters || []).map(function (n) { return n === "menu" ? t("vMenu") : n.replace("chapter", t("chapter") + " "); });
+      var desc = (ch.length ? t("vRebuilt") + ": " + ch.join(", ") + " · " : "") + t("vFiles").replace("{n}", x.files || 0);
+      frag.appendChild(row("  " + x.name, desc, b));
+    });
+    return frag;
+  }
+  function vSend(msg, activeId, deleteId) {
+    if (bridge) { send(msg); return; }
+    var l = (state.variants || []).filter(function (y) { return y.id !== deleteId; })
+      .map(function (y) { return Object.assign({}, y, { active: activeId === null ? y.active && y.id !== deleteId : y.id === activeId }); });
+    window.iDeltaVariant({ list: l });
+  }
+  window.iDeltaVariant = function (r) {
+    variant.busy = !!r.busy;
+    if (r.busy) { variant.text = r.text || ""; variant.pct = r.pct || 0; }
+    if (r.error) variant.msg = "⚠ " + r.error;
+    if (r.done) variant.msg = "✅ " + t("vDone").replace("{name}", r.name || "");
+    if (r.list) state.variants = r.list;
+    if (sheetMode === "settings") renderSettings();
+  };
+
+  // «Проверить и починить игру» — только для скачанной игры (публичная iDelta)
+  var verify = { busy: false, res: null };
+  function verifyRow() {
+    if (!state.canTranslate) return document.createDocumentFragment();
+    var box = document.createElement("div");
+    box.style.display = "flex"; box.style.gap = "6px"; box.style.flexShrink = "0";
+    var r = verify.res;
+    if (r && r.broken && r.broken.length && !verify.busy) {
+      var fix = document.createElement("button");
+      fix.className = "mini";
+      fix.textContent = t("repair") + " · " + r.badMb + " " + t("mb");
+      fix.onclick = function () {
+        if (!bridge) { showStub(t("repair"), t("repairStub")); return; }
+        openSheet(false); installKind = "steam"; steamName = state.steam; showSetup(true); go("install"); send({ cmd: "repairGame" });
+      };
+      box.appendChild(fix);
+    } else if (!verify.busy) {
+      var chk = document.createElement("button");
+      chk.className = "mini";
+      chk.textContent = t("verify");
+      chk.onclick = function () {
+        verify.busy = true; verify.res = null; renderSettings();
+        if (bridge) send({ cmd: "verifyGame" });
+        else setTimeout(function () { window.iDeltaVerify({ checked: 1530, missing: 2, wrong: 0, broken: ["chapter3.tar.gz"], badMb: 21 }); }, 900);
+      };
+      box.appendChild(chk);
+    }
+    var hint = verify.busy ? t("verifying")
+      : !r ? t("verifyHint")
+      : r.noList ? t("verifyNoList")
+      : r.broken.length ? "⚠ " + t("verifyBad").replace("{n}", r.missing + r.wrong).replace("{p}", r.broken.length)
+      : "✅ " + t("verifyOk").replace("{n}", r.checked);
+    return row(t("verifyTitle"), hint, box);
+  }
+  window.iDeltaVerify = function (r) { verify.busy = false; verify.res = r; if (sheetMode === "settings") renderSettings(); };
+
+  // «Перевод игры»: несколько установленных переводов, один активный (или оригинал), установка из .zip / папки
+  function trButton(text, onclick, plain) {
+    var b = document.createElement("button");
+    b.className = "mini";
+    if (plain) { b.style.background = "rgba(255,255,255,0.15)"; b.style.color = "var(--text)"; }
+    b.textContent = text;
+    b.onclick = onclick;
+    return b;
+  }
+  function trBox() {
+    var box = document.createElement("div");
+    box.style.display = "flex"; box.style.gap = "6px"; box.style.flexShrink = "0";
+    return box;
+  }
+  function trSend(msg, fake) {
+    state.translationMsg = "";
+    if (bridge) send(msg); else window.iDeltaTranslation(fake());
+  }
+  function translationRow() {
+    var frag = document.createDocumentFragment();
+    var list = state.translations || [];
+    var add = trBox();
+    if (state.canTranslate && !state.translationBusy) {
+      // iOS не даёт в одном окне выбрать и файл, и папку — две кнопки
+      [["trZip", false], ["trFolder", true]].forEach(function (k) {
+        add.appendChild(trButton(t(k[0]), function () {
+          trSend({ cmd: "pickTranslation", folder: k[1] }, function () { return { busy: true }; });
+        }));
+      });
+    }
+    var hint = state.translationBusy ? t("trBusy") : state.translationMsg ? state.translationMsg
+      : list.length ? t("trApply") : t("trNone");
+    frag.appendChild(row(t("trTitle"), hint, add));
+    if (!state.canTranslate || !list.length) return frag;
+    // оригинал + каждый установленный перевод: «Включить» / «✓», 🗑
+    var anyActive = list.some(function (x) { return x.active; });
+    var orig = trBox();
+    orig.appendChild(anyActive ? trButton(t("trUse"), function () {
+      trSend({ cmd: "activateTranslation", id: "" }, function () { return { name: "", list: list.map(function (x) { return Object.assign({}, x, { active: false }); }) }; });
+    }) : el('<span class="tr-on">✓ ' + t("trOn") + "</span>"));
+    frag.appendChild(row("English", t("trOriginal"), orig));
+    list.forEach(function (x) {
+      var b = trBox();
+      b.appendChild(x.active ? el('<span class="tr-on">✓ ' + t("trOn") + "</span>") : trButton(t("trUse"), function () {
+        trSend({ cmd: "activateTranslation", id: x.id }, function () { return { name: x.name, list: list.map(function (y) { return Object.assign({}, y, { active: y.id === x.id }); }) }; });
+      }));
+      b.appendChild(trButton("🗑", function () {
+        trSend({ cmd: "deleteTranslation", id: x.id }, function () { return { name: "", list: list.filter(function (y) { return y !== x; }) }; });
+      }, true));
+      var desc = (x.lang ? x.lang.toUpperCase() + " · " : "") + (x.desc || "").split("\n").join(" ");
+      frag.appendChild(row("  " + x.name, desc, b));
+    });
+    return frag;
+  }
+  window.iDeltaTranslation = function (r) {
+    state.translationBusy = !!r.busy;
+    if (r.error) state.translationMsg = "⚠ " + r.error;
+    if (typeof r.name === "string") { state.translation = r.name; if (!r.error) state.translationMsg = ""; }
+    if (r.list) state.translations = r.list;
+    if (!bridge && r.busy) setTimeout(function () {
+      var l = (state.translations || []).map(function (y) { return Object.assign({}, y, { active: false }); });
+      l.unshift({ id: "t" + (l.length + 1), name: "Русский", lang: "ru", desc: "Перевод на русский язык\nот Ленивой выхухоли", active: true });
+      window.iDeltaTranslation({ name: "Русский", list: l });
+    }, 1200);
+    renderSettings();
+  };
+  function renderSettings() {
+    var s = state.settings;
+    var body = $("sheet-body");
+    body.innerHTML = "";
+    body.appendChild(group(t("gLang"), [
+      translationRow(),
+      row(t("uilang"), "", seg([{ label: t("auto"), value: "auto" }, { label: "English", value: "en" }, { label: "Русский", value: "ru" }, { label: "Español", value: "es" }], s.uilang, function (v) { set("uilang", v); })),
+      row(t("lang"), t("langHint"), seg([{ label: t("auto"), value: "auto" }, { label: "Рус", value: "ru" }, { label: "Eng", value: "en" }], s.lang, function (v) { set("lang", v); }))
+    ]));
+    body.appendChild(group(t("gVariants"), [variantRows()]));
+    if (state.canTranslate) body.appendChild(group(t("gGame"), [verifyRow()]));
+    body.appendChild(group(t("gControls"), [
+      row(t("style"), "", seg(t("styles").map(function (n, i) { return { label: n, value: i }; }), s.style, function (v) { set("style", v); })),
+      row(t("dpad"), "", toggle(s.dpad, function (v) { set("dpad", v); })),
+      row(t("haptics"), "", toggle(s.haptics, function (v) { set("haptics", v); })),
+      row(t("gamepad"), t("gamepadHint"), toggle(s.gamepad, function (v) { set("gamepad", v); }))
+    ]));
+    body.appendChild(group(t("gCloud"), [
+      row(t("autoBackup"), state.backupTime ? t("autoBackupLast").replace("{d}", new Date(state.backupTime * 1000).toLocaleString(loc(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })) : (state.steam ? t("autoBackupHint") : t("autoBackupSteam")),
+        toggle(state.autobackup !== false, function (v) { state.autobackup = v; send({ cmd: "autobackup", on: v }); }))
+    ]));
+    body.appendChild(group(t("gHelp"), [reportBox()]));
+    if (state.iconsSupported) body.appendChild(group(t("gIcon"), [iconPicker()]));
+    body.appendChild(group(t("gOther"), [
+      row("Steam", state.steam ? state.steam : t("notSigned"), state.steam ? (function () {
+        var b = document.createElement("button"); b.className = "mini"; b.textContent = t("logout");
+        b.onclick = function () { send({ cmd: "steamLogout" }); state.steam = ""; render(); };
+        return b; })() : document.createElement("span")),
+      row(t("fps"), "", toggle(s.fps, function (v) { set("fps", v); })),
+      row(t("pause"), "", toggle(s.pause, function (v) { set("pause", v); })),
+      row(t("relaunch"), t("relaunchHint"), toggle(s.relaunch, function (v) { set("relaunch", v); }))
+    ]));
+    var n = document.createElement("div");
+    n.className = "note";
+    n.textContent = t("note");
+    body.appendChild(n);
+  }
+
+  function fmtTime(sec) {
+    var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+    return h > 0 ? h + " " + t("hours") + " " + m + " " + t("minutes") : m + " " + t("minutes");
+  }
+  function fmtAgo(ms) {
+    var days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86400e3);
+    var a = t("ago");
+    return days <= 0 ? a[0] : days === 1 ? a[1] : days + " " + a[2];
+  }
+  // Фон — арт главы из последнего сохранения (launcher_bg_chN.jpg); нет сохранений или картинки — общий (глава 5).
+  // Картинку сначала загружаем, и только потом меняем фон — без мигания и без «дыры», если файла нет
+  var bgChapter = -1;
+  function chapterBackground(ch) {
+    if (ch === bgChapter) return;
+    bgChapter = ch;
+    if (!(ch >= 1 && ch <= 5)) { document.body.style.backgroundImage = ""; document.body.className = document.body.className.replace(/ ?bg-light/, ""); return; }
+    var src = "launcher_bg_ch" + ch + ".jpg";
+    var img = new Image();
+    img.onload = function () {
+      if (bgChapter !== ch) return;
+      document.body.style.backgroundImage = "url(\"" + src + "\")";
+      // светлые арты (главы 1–3) — затемнение слева, чтобы текст читался
+      document.body.classList.toggle("bg-light", ch <= 3);
+    };
+    img.src = src;
+  }
+  // «Сразу в главу»: запуск главы минуя меню выбора глав; подсвечена глава последнего сохранения
+  function renderChapterRow(lastCh) {
+    var r = $("ch-row");
+    if (!r) return;
+    r.innerHTML = "";
+    if (bridge && !state.installed) return;
+    var lab = document.createElement("span");
+    lab.textContent = t("toChapter");
+    r.appendChild(lab);
+    [1, 2, 3, 4, 5].forEach(function (n) {
+      var b = document.createElement("button");
+      b.className = "ch-btn" + (n === lastCh ? " on" : "");
+      b.textContent = n;
+      b.title = t("chapter") + " " + n;
+      b.onclick = function () {
+        if (bridge) send({ cmd: "playChapter", chapter: n });
+        else showStub(t("chapter") + " " + n, t("toChapterStub"));
+      };
+      r.appendChild(b);
+    });
+  }
+  function renderSaves() {
+    var saves = state.saves.filter(function (s) { return s.ch >= 1 && s.ch <= 5; });
+    var last = saves.slice().sort(function (a, b) { return b.date - a.date; })[0];
+    var forced = !bridge && /^#ch(\d)$/.exec(location.hash);   // предпросмотр на ПК: launcher.html#ch3
+    chapterBackground(forced ? +forced[1] : last ? last.ch : 0);
+    renderChapterRow(last ? last.ch : 0);
+    var c = $("continue");
+    if (last) {
+      c.hidden = false;
+      $("cont-top").textContent = t("lastSave");
+      $("cont-main").textContent = t("chapter") + " " + last.ch + " · " + last.name;
+      $("cont-sub").textContent = fmtTime(last.time) + " · " + fmtAgo(last.date);
+    } else c.hidden = true;
+    var total = 0;
+    for (var ch = 1; ch <= 5; ch++) {
+      var best = 0;
+      saves.forEach(function (s) { if (s.ch === ch && s.time > best) best = s.time; });
+      total += best;
+    }    return total;
+  }
+
+  function render() {
+    document.documentElement.lang = uiLang();
+    var total = renderSaves();
+    $("subtitle").textContent = t("subtitle") + (state.version ? " · " + state.version : "") + (total > 0 ? " · " + fmtTime(total) + " " + t("total") : "");
+    $("play-text").textContent = t("play");
+    $("settings-text").textContent = t("settings");
+    $("saves-text").textContent = t("saves");
+    $("mail-text").textContent = t("mail");
+    $("footer").textContent = t("footer");
+    $("sheet-title").textContent = t("settingsTitle");
+    $("stub-back").textContent = t("back");
+    renderSettings();
+  }
+
+  var sheetMode = "settings";
+  function openSheet(open, mode) {
+    if (mode) sheetMode = mode;
+    if (open) renderSheet();
+    $("sheet").classList.toggle("open", open);
+    $("backdrop").classList.toggle("open", open);
+  }
+  function renderSheet() {
+    $("sheet-title").textContent = sheetMode === "saves" ? t("savesTitle") : sheetMode === "mail" ? t("mailTitle") : t("settingsTitle");
+    if (sheetMode === "saves") renderCloudSaves(); else if (sheetMode === "mail") renderMail(); else renderSettings();
+  }
+
+  // ---- Новость канала @idelta_project (последний пост) — карточка на главном экране, × — скрыть до следующей ----
+  function loadNews() {
+    getJSON(SERVER + "/news", function (n) {
+      if (!n || !n.text || (n.date && Date.now() - n.date > 30 * 864e5)) return;
+      var hidden = null;
+      try { hidden = localStorage.getItem("idelta_news_hidden"); } catch (e) {}
+      if (String(n.id) === hidden) return;
+      // пост на двух языках: английский — до «— — —», русский — после
+      var parts = n.text.split(/\n\s*— — —\s*\n/);
+      var txt = (uiLang() === "ru" && parts[1] ? parts[1] : parts[0]).replace(/^\s*[🆕📢📲]\s*/, "").trim();
+      $("news-k").textContent = "📢 " + t("news");
+      // без «What's new / Что нового» и маркеров — пункты через « · »
+      txt = txt.split(/\n+/).map(function (s) { return s.replace(/^\s*[•·\-]\s*/, "").trim(); })
+        .filter(function (s) { return s && !/^(what.s new|что нового|novedades)\s*:?$/i.test(s); }).join(" · ");
+      $("news-t").textContent = txt;
+      var box = $("news");
+      box.hidden = false;
+      box.onclick = function (e) { if (e.target.id !== "news-x") openUrl(n.url); };
+      $("news-x").onclick = function () { box.hidden = true; try { localStorage.setItem("idelta_news_hidden", String(n.id)); } catch (e) {} };
+    });
+  }
+
+  // ---- Почта: переписка с автором iDelta и Claude (по номеру установки) ----
+  var mail = { list: null, unread: 0, busy: false, msg: "", draft: "", timer: null };
+  if (!bridge) setTimeout(function () {
+    mail.list = PREVIEW_LANG === "en" ? [
+                 { from: "user", text: "Hi! The sound disappeared after a battle in chapter 3", time: Date.now() - 7200e3 },
+                 { from: "claude", text: "Hi! That can happen after the app goes to the background. Going back to the launcher and pressing Play again helps. If it happens again, send a report from Settings → Help.", time: Date.now() - 3600e3 },
+                 { from: "admin", name: "Letoxin", text: "Will fix it in the next version 👍", time: Date.now() - 600e3 }] : [
+                 { from: "user", text: "Привет! В главе 3 пропал звук после боя", time: Date.now() - 7200e3 },
+                 { from: "claude", text: "Привет! Это бывает после сворачивания. Помогает выйти в лаунчер и снова нажать «Играть». Если повторится — отправьте отчёт из Настройки → Помощь.", time: Date.now() - 3600e3 },
+                 { from: "admin", name: "Letoxin", text: "Починю в следующей версии 👍", time: Date.now() - 600e3 }];
+    mail.unread = 2; renderMailBadge();
+  }, 300);
+  function mailUrl(action) { return SERVER + "/mail/" + action + "?install=" + (state.install || "") + (state.steamToken ? "&token=" + state.steamToken : ""); }
+  function loadMail(markSeen) {
+    if (!state.install) return;   // номер установки приходит от приложения (на ПК — пример переписки)
+    getJSON(mailUrl("get"), function (d) {
+      if (!d) return;
+      mail.list = d.messages || [];
+      mail.unread = sheetMode === "mail" && $("sheet").classList.contains("open") ? 0 : d.unread || 0;
+      renderMailBadge();
+      if (sheetMode === "mail") renderMail();
+      if (markSeen && d.unread) getJSON(mailUrl("seen"), function () {});
+    });
+  }
+  function renderMailBadge() {
+    var b = $("mail-badge");
+    b.hidden = !mail.unread;
+    b.textContent = mail.unread > 9 ? "9+" : mail.unread;
+  }
+  function renderMail() {
+    var body = $("sheet-body");
+    var keep = body.querySelector("textarea");
+    var focused = keep && document.activeElement === keep;
+    body.innerHTML = "";
+    var listBox = document.createElement("div");
+    listBox.className = "mail-list";
+    if (mail.list === null) listBox.appendChild(el('<div class="note">' + t("loading") + "</div>"));
+    else if (!mail.list.length) listBox.appendChild(el('<div class="note">' + t("mailEmpty") + "</div>"));
+    (mail.list || []).forEach(function (m) {
+      var b = document.createElement("div");
+      b.className = "bubble " + (m.from === "user" ? "me" : "them" + (m.from === "claude" ? " claude" : ""));
+      var who = m.from === "user" ? t("mailMe") : m.from === "claude" ? "🤖 Claude" : (m.name || "Letoxin");
+      var s = document.createElement("small");
+      s.textContent = who + " · " + new Date(m.time).toLocaleString(loc(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      b.appendChild(s);
+      b.appendChild(document.createTextNode(m.text));
+      listBox.appendChild(b);
+    });
+    body.appendChild(listBox);
+    var box = document.createElement("div");
+    box.className = "group";
+    box.style.padding = "12px";
+    var ta = document.createElement("textarea");
+    ta.className = "field";
+    ta.rows = 2;
+    ta.maxLength = 2000;
+    ta.placeholder = t("mailPlaceholder");
+    ta.value = mail.draft;
+    ta.style.marginTop = "0";
+    ta.oninput = function () { mail.draft = ta.value; };
+    box.appendChild(ta);
+    var go = button("btn-primary", mail.busy ? t("working") : "✉️ " + t("mailSend"), function () {
+      if (mail.busy || !mail.draft.trim()) return;
+      mail.busy = true; mail.msg = ""; renderMail();
+      var meta = (state.version || "") + " · " + (state.device || "");
+      getJSON(mailUrl("send"), function (d) {
+        mail.busy = false;
+        if (!d) mail.msg = "⚠ " + t("netError");
+        else if (d.error) mail.msg = "⚠ " + d.error;
+        else { mail.draft = ""; mail.msg = ""; loadMail(false); }
+        renderMail();
+      }, JSON.stringify({ text: mail.draft, meta: meta }));
+    });
+    go.style.marginTop = "0";
+    box.appendChild(go);
+    var n = document.createElement("div");
+    n.className = "note";
+    n.style.margin = "8px 2px 0";
+    n.textContent = mail.msg || t("mailHint");
+    box.appendChild(n);
+    body.appendChild(box);
+    if (focused) ta.focus();
+    body.scrollTop = 0;
+    setTimeout(function () { var sb = $("sheet-body"); sb.scrollTop = listBox.scrollHeight; }, 0);
+  }
+  $("open-mail").onclick = function () {
+    mail.unread = 0; renderMailBadge();
+    openSheet(true, "mail");
+    loadMail(true);
+    clearInterval(mail.timer);
+    mail.timer = setInterval(function () { if (sheetMode === "mail" && $("sheet").classList.contains("open")) loadMail(true); else clearInterval(mail.timer); }, 20000);
+  };
+
+  // ---- Сохранения: папка, поделиться своими, сохранения игроков с сервера ----
+  var cloud = { list: null, mine: [], loading: false, msg: "", busy: false, sort: "stars", priv: false };
+  function tokenQ() { return state.steamToken ? "token=" + state.steamToken : ""; }
+  function loadSaves() {
+    cloud.loading = true;
+    getJSON(SERVER + "/saves/list?" + tokenQ(), function (d) {
+      if (!d) { cloud.loading = false; cloud.list = []; cloud.msg = "⚠ " + t("netError"); if (sheetMode === "saves") renderCloudSaves(); return; }
+      cloud.list = d.saves || [];
+      cloud.mine = d.mine || [];
+      cloud.full = !!d.full;
+      cloud.loading = false;
+      if (!bridge && !cloud.mine.length) cloud.mine = [   // предпросмотр на ПК: пример своих
+        { id: "p1", title: PREVIEW_LANG === "en" ? "Chapter 5, before the boss" : "Глава 5, перед боссом", chapters: ["5"], time: Date.now(), private: true, mine: true, stars: 0 },
+        { id: "p2", title: PREVIEW_LANG === "en" ? "All chapters done" : "Все главы пройдены", chapters: ["1", "2", "3", "4", "5"], time: Date.now() - 864e5, private: false, mine: true, stars: 3 }];
+      if (sheetMode === "saves") renderCloudSaves();
+    });
+  }
+  function api(action, id, done) {
+    getJSON(SERVER + "/saves/" + action + "?id=" + id + "&" + tokenQ(), function (d) {
+      if (!d) { cloud.msg = "⚠ " + t("netError"); renderSavesStatus(); }
+      else if (d.error) { cloud.msg = "⚠ " + d.error; renderSavesStatus(); }
+      else done(d);
+    });
+  }
+  function importBtn(sv) {
+    var imp = document.createElement("button");
+    imp.className = "mini";
+    imp.textContent = t("import");
+    imp.onclick = function () {
+      cloud.msg = ""; cloud.busy = true; renderSavesStatus();
+      if (bridge) send({ cmd: "savesImport", id: sv.id });
+      else setTimeout(function () { window.iDeltaSaves({ imported: 3, backup: "2026-11-28_21-30-00" }); }, 700);
+    };
+    return imp;
+  }
+  function starBtn(sv) {
+    var s = document.createElement("button");
+    s.className = "mini star" + (sv.starred ? " on" : "");
+    s.textContent = (sv.starred ? "★ " : "☆ ") + (sv.stars || 0);
+    s.title = t("star");
+    s.onclick = function () {
+      if (!state.steamToken) { cloud.msg = "⚠ " + t("starLogin"); renderSavesStatus(); return; }
+      api("star", sv.id, function (d) { sv.starred = d.starred; sv.stars = d.stars; renderCloudSaves(); });
+    };
+    return s;
+  }
+  function savesRow(sv, mineRow) {
+    var date = new Date(sv.time).toLocaleDateString(loc());
+    var ch = t("chapters") + " " + ((sv.chapters || []).join(", ") || "—");
+    var hint = mineRow
+      ? (sv.private ? "🔒 " + t("private") : "🌍 " + t("public") + " · ★ " + (sv.stars || 0)) + " · " + ch + " · " + date
+      : (sv.author || "—") + " · " + ch + " · " + date + (sv.dl ? " · ⬇ " + sv.dl : "");
+    var box = document.createElement("div");
+    box.style.display = "flex"; box.style.gap = "6px"; box.style.flexShrink = "0";
+    if (!mineRow) box.appendChild(starBtn(sv));
+    box.appendChild(importBtn(sv));
+    if (mineRow) {
+      var del = document.createElement("button");
+      del.className = "mini"; del.style.background = "rgba(255,255,255,0.15)"; del.style.color = "var(--text)";
+      del.textContent = "🗑";
+      del.title = t("trRemove");
+      del.onclick = function () {
+        if (!bridge) { cloud.mine = cloud.mine.filter(function (x) { return x !== sv; }); renderCloudSaves(); return; }
+        api("delete", sv.id, function () { loadSaves(); });
+      };
+      box.appendChild(del);
+    }
+    return row(sv.title || "—", hint, box);
+  }
+  function chip(label, active, onclick) {
+    var c = document.createElement("button");
+    c.className = "chip" + (active ? " on" : "");
+    c.textContent = label;
+    c.onclick = onclick;
+    return c;
+  }
+  function renderCloudSaves() {
+    var body = $("sheet-body");
+    body.innerHTML = "";
+    var top = document.createElement("div");
+    top.className = "group";
+    top.style.padding = "12px";
+    var folder = button("btn-secondary", "📂 " + t("savesFolder"), function () {
+      if (bridge) send({ cmd: "openSaves" }); else showStub(t("savesStubTitle"), t("savesStubText"));
+    });
+    folder.style.marginTop = "0";
+    top.appendChild(folder);
+    var input = document.createElement("input");
+    input.className = "field";
+    input.placeholder = t("shareName");
+    input.maxLength = 60;
+    top.appendChild(input);
+    // публичные / приватные
+    var vis = document.createElement("div");
+    vis.className = "chips";
+    vis.appendChild(chip("🌍 " + t("public"), !cloud.priv, function () { cloud.priv = false; renderCloudSaves(); }));
+    vis.appendChild(chip("🔒 " + t("private"), cloud.priv, function () {
+      if (!state.steamToken && bridge) { cloud.msg = "⚠ " + t("privLogin"); renderSavesStatus(); return; }
+      cloud.priv = true; renderCloudSaves();
+    }));
+    top.appendChild(vis);
+    var vh = document.createElement("div");
+    vh.className = "note";
+    vh.style.margin = "6px 2px 8px";
+    vh.textContent = cloud.priv ? t("privHint") : t("pubHint");
+    top.appendChild(vh);
+    top.appendChild(button("btn-primary", "☁️ " + (cloud.priv ? t("shareMinePriv") : t("shareMine")), function () {
+      cloud.msg = ""; cloud.busy = true; renderSavesStatus();
+      if (bridge) send({ cmd: "savesUpload", title: input.value, private: cloud.priv });
+      else setTimeout(function () { window.iDeltaSaves({ uploaded: true }); }, 700);
+    }));
+    var status = document.createElement("div");
+    status.id = "saves-status";
+    status.className = "note";
+    top.appendChild(status);
+    body.appendChild(top);
+
+    // мои сохранения — отдельным блоком сверху
+    if (cloud.mine.length) {
+      var mt = document.createElement("div");
+      mt.className = "group-title";
+      mt.textContent = t("mySaves");
+      body.appendChild(mt);
+      var mg = document.createElement("div");
+      mg.className = "group";
+      cloud.mine.forEach(function (sv) { mg.appendChild(savesRow(sv, true)); });
+      body.appendChild(mg);
+    }
+
+    var g = document.createElement("div");
+    g.className = "group-title group-title-row";
+    g.appendChild(document.createTextNode(t("playersSaves")));
+    var sorts = document.createElement("span");
+    sorts.className = "chips";
+    sorts.appendChild(chip("★ " + t("popular"), cloud.sort === "stars", function () { cloud.sort = "stars"; renderCloudSaves(); }));
+    sorts.appendChild(chip(t("newest"), cloud.sort === "time", function () { cloud.sort = "time"; renderCloudSaves(); }));
+    g.appendChild(sorts);
+    body.appendChild(g);
+    var list = document.createElement("div");
+    list.className = "group";
+    var items = (cloud.list || []).slice().sort(function (a, b) {
+      return cloud.sort === "stars" ? ((b.stars || 0) - (a.stars || 0)) || (b.time - a.time) : b.time - a.time;
+    });
+    if (cloud.list === null || cloud.loading) list.appendChild(el('<div class="row"><span class="row-hint">' + t("loading") + "</span></div>"));
+    else if (items.length === 0) list.appendChild(el('<div class="row"><span class="row-hint">' + t("noShared") + "</span></div>"));
+    items.forEach(function (sv) { list.appendChild(savesRow(sv, false)); });
+    body.appendChild(list);
+    var n = document.createElement("div");
+    n.className = "note";
+    n.textContent = t("importNote");
+    body.appendChild(n);
+    renderSavesStatus();
+  }  function renderSavesStatus() {
+    var st = $("saves-status");
+    if (st) st.textContent = cloud.busy ? t("working") : cloud.msg;
+  }
+  window.iDeltaSaves = function (r) {
+    cloud.busy = false;
+    if (r.uploaded) { cloud.msg = "✅ " + t("uploaded"); loadSaves(); }
+    else if (r.imported) cloud.msg = "✅ " + t("imported").replace("{n}", r.imported).replace("{b}", r.backup || "");
+    else if (r.error === "full") cloud.msg = "⚠ " + t("serverFull");
+    else if (r.error) cloud.msg = "⚠ " + r.error;
+    renderSavesStatus();
+  };
+
+  // ---- «Доступно обновление»: сервер знает последние версии (/version) ----
+  var SERVER = "https://idelta.idelta.workers.dev";
+  // Запросы к серверу — через приложение (cmd "http"): страница открыта как локальный файл, и iOS не даёт ей
+  // самой ходить в интернет. На ПК (предпросмотр) — обычный fetch. Ответ: JSON или null при ошибке
+  var httpCalls = {}, httpSeq = 0;
+  function getJSON(url, cb, body) {
+    if (!bridge) {
+      fetch(url, body ? { method: "POST", body: body, headers: { "content-type": "application/json" } } : { cache: "no-store" }).then(function (r) { return r.json(); }).then(cb).catch(function () { cb(null); });
+      return;
+    }
+    var id = ++httpSeq;
+    httpCalls[id] = cb;
+    send(body ? { cmd: "http", id: id, url: url, body: body } : { cmd: "http", id: id, url: url });
+  }
+  window.iDeltaHttp = function (id, text) {
+    var cb = httpCalls[id];
+    delete httpCalls[id];
+    if (!cb) return;
+    var v = null;
+    try { v = text ? JSON.parse(text) : null; } catch (e) {}
+    cb(v);
+  };
+  function vnum(v) { var n = parseInt(String(v || "").replace(/\D/g, ""), 10); return isNaN(n) ? 0 : n; }
+  function checkUpdates() {
+    getJSON(SERVER + "/version", function (v) {
+      if (!v) return;
+      var kind = state.kind || "private";
+      var b = v.builds && v.builds[kind];
+      state.appUpdate = b && vnum(b.version) > vnum(state.version) ? b.version : "";
+      // обновление игры — только для скачанной игры (публичная версия)
+      state.gameUpdate = state.gameVersion && v.game && vnum(v.game) > vnum(state.gameVersion) ? v.game : "";
+      if (!bridge && location.hash === "#both") { state.version = "v52"; state.appUpdate = "v53"; state.gameVersion = "v52"; state.gameUpdate = "v53"; }
+      renderUpdates();
+    });
+  }
+  // Обновления — компактной карточкой: строка «что обновляется», под ней кнопки в ряд (иначе не влезает по высоте)
+  function updButton(cls, text, onclick) {
+    var b = document.createElement("button");
+    b.className = "upd-btn " + cls;
+    b.textContent = text;
+    b.onclick = onclick;
+    return b;
+  }
+  function renderUpdates() {
+    var box = $("updates");
+    box.innerHTML = "";
+    var home = document.querySelector(".home");
+    home.classList.toggle("has-upd", !!(state.appUpdate || state.gameUpdate));
+    home.classList.toggle("has-upd2", !!(state.appUpdate && state.gameUpdate));
+    if (state.appUpdate) {
+      var card = document.createElement("div");
+      card.className = "upd";
+      var h = document.createElement("div");
+      h.className = "upd-kind";
+      h.textContent = "⬆ " + t("appUpdateKind") + ": " + state.version + " → " + state.appUpdate;
+      card.appendChild(h);
+      card.appendChild(updButton("main", t("install"), function () {
+        if (bridge) send({ cmd: "openUpdate" }); else showStub(t("appUpdate"), t("appUpdateStub"));
+      }));
+      card.appendChild(updButton("", "TrollStore", function () {
+        if (bridge) send({ cmd: "trollUpdate" }); else showStub("TrollStore", t("trollStub"));
+      }));
+      var d = updButton("", ipaText(), function () {
+        ipa.busy = true; ipa.msg = ""; ipa.progress = 0; ipa.mb = 0; ipa.totalMb = 0; renderIpa();
+        if (bridge) send({ cmd: "downloadIpa", version: state.appUpdate });
+        else { var p = 0; var tm = setInterval(function () { p += 0.2; if (p >= 1) { clearInterval(tm); window.iDeltaIpa({ done: true, name: "iDelta_" + state.appUpdate + ".ipa" }); } else window.iDeltaIpa({ progress: p, mb: Math.round(p * 739), totalMb: 739 }); }, 300); }
+      });
+      d.id = "ipa-btn";
+      d.disabled = ipa.busy;
+      card.appendChild(d);
+      box.appendChild(card);
+    }
+    if (state.gameUpdate) {
+      var gc = document.createElement("div");
+      gc.className = "upd upd-line";
+      var gh = document.createElement("div");
+      gh.className = "upd-kind";
+      gh.textContent = "⬇ " + t("gameUpdateKind") + ": " + state.gameVersion + " → " + state.gameUpdate;
+      gc.appendChild(gh);
+      gc.appendChild(updButton("main", t("update"), function () {
+        if (!bridge) { showStub(t("gameUpdate"), t("gameUpdateStub")); return; }
+        if (state.ownFiles) { showSetup(true); go("pick"); return; }   // поставлено из своих файлов — снова выбор папки
+        installKind = "steam"; steamName = state.steam; showSetup(true); go("install"); send({ cmd: "updateGame" });
+      }));
+      box.appendChild(gc);
+    }
+  }
+  // «Скачать .ipa»: прогресс на кнопке, по готовности iOS открывает «Поделиться» (Файлы, TrollStore, AirDrop)
+  var ipa = { busy: false, progress: 0, mb: 0, totalMb: 0, msg: "" };
+  function ipaText() {
+    if (ipa.busy) return "⏳ " + Math.round(ipa.progress * 100) + "%" + (ipa.totalMb ? " · " + ipa.mb + "/" + ipa.totalMb + " " + t("mb") : "");
+    return ipa.msg || "💾 .ipa";
+  }
+  function renderIpa() {
+    var d = $("ipa-btn");
+    if (!d) return;
+    d.textContent = ipaText();
+    d.disabled = ipa.busy;
+  }
+  window.iDeltaIpa = function (r) {
+    if (typeof r.progress === "number") { ipa.busy = true; ipa.progress = r.progress; ipa.mb = r.mb; ipa.totalMb = r.totalMb; }
+    if (r.done) { ipa.busy = false; ipa.msg = "✅ .ipa"; if (!bridge) showStub(t("ipaDownload"), t("ipaStub")); }
+    if (r.error) { ipa.busy = false; ipa.msg = "⚠ " + t("ipaRetry"); console.log("ipa error: " + r.error); }
+    renderIpa();
+  };
+
+  function showStub(title, text) {
+    $("stub-title").textContent = title;
+    $("stub-text").textContent = text;
+    $("stub").classList.add("open");
+  }
+  $("play").onclick = function () {
+    if (bridge) send({ cmd: "play" });
+    else showStub(t("stubTitle"), t("stubText"));
+  };
+  $("open-saves").onclick = function () { loadSaves(); openSheet(true, "saves"); };
+  $("stub-back").onclick = function () { $("stub").classList.remove("open"); };
+  $("open-settings").onclick = function () { openSheet(true, "settings"); };
+  $("close").onclick = function () { openSheet(false); };
+  $("backdrop").onclick = function () { openSheet(false); };
+
+  // ---- Первый запуск ----
+  // Шаги: язык -> «есть ли файлы игры?» -> (да) выбрать архив -> установка
+  //                                       -> (нет) вход через Steam -> проверка библиотеки -> загрузка -> установка
+  // Приложение сообщает installed=false, если игры ещё нет. На ПК — предпросмотр с имитацией: launcher.html#setup
+  var SETUP = {
+    ru: {
+      chooseLang: "Выберите язык",
+      welcome: "Добро пожаловать в iDelta", welcomeText: "iDelta запускает DELTARUNE на iPhone. Нужна купленная копия игры в Steam.",
+      haveQ: "Есть ли у вас файлы игры из Steam?", haveYes: "Да, у меня есть файлы игры", haveNo: "Нет — войти через Steam и скачать",
+      pickTitle: "Укажите файлы игры", pickText: "Скопируйте на iPhone (в «Файлы») папку DELTARUNE из Steam — на ПК она в steamapps/common/DELTARUNE — и выберите её. iDelta проверит версию, скачает небольшие патчи (~40 МБ) и установит порт. Нужно около 2 ГБ свободного места.",
+      pick: "Выбрать папку DELTARUNE", back: "Назад",
+      steamTitle: "Вход через Steam", steamText: "iDelta проверит, что DELTARUNE есть в вашей библиотеке Steam, и скачает игру вместе с портом.",
+      steamNeed: ["<b>DELTARUNE</b> куплена на этом аккаунте Steam.", "В Steam: <b>Профиль → Редактировать профиль → Приватность</b> → <b>«Информация об играх: открытая»</b>."],
+      steamLogin: "Войти через Steam", continueAs: "Продолжить как", otherAccount: "Войти в другой аккаунт", buy: "Купить DELTARUNE в Steam",
+      steamSafe: "Вход происходит на официальном сайте Steam — iDelta не видит ваш пароль.",
+      fakeTitle: "steamcommunity.com", fakeText: "Здесь откроется официальная страница входа Steam. Это предпросмотр на компьютере — вход имитируется.",
+      fakeOk: "Продолжить (имитация)", fakeNo: "Имитировать: игры нет", fakePrivate: "Имитировать: библиотека скрыта",
+      stagesSteam: ["Вход через Steam", "Проверка библиотеки", "Загрузка игры и порта", "Установка", "Готово"],
+      stagesFiles: ["Проверка файлов игры", "Установка порта", "Готово"],
+      bgNote: "Можно свернуть iDelta — загрузка продолжится, а когда игра установится, придёт уведомление. Только не закрывайте приложение свайпом.", installTitle: "Установка", doneTitle: "Готово!", doneText: "DELTARUNE установлена. Приятной игры!", toGame: "Играть",
+      hello: "Привет, ",
+      notOwnedTitle: "DELTARUNE не найдена", notOwnedText: "На этом аккаунте Steam нет DELTARUNE. Купите игру и попробуйте снова.",
+      privateTitle: "Библиотека скрыта", privateText: "Steam не показывает ваши игры. Откройте «Информацию об играх» и попробуйте снова:",
+      blockedTitle: "Доступ закрыт", blockedText: "Для этого аккаунта загрузка недоступна. Напишите автору порта.",
+      retry: "Попробовать снова",
+      help: "Нужна помощь? Написать автору", cardRole: "Автор порта iDelta", cardText: "Если что-то не получается — напишите мне.",
+      open: "Открыть", copy: "Скопировать ник", copied: "Скопировано", of: "из", mb: "МБ", mbps: "Мбит/с", dot: ","
+    },
+    en: {
+      chooseLang: "Choose your language",
+      welcome: "Welcome to iDelta", welcomeText: "iDelta runs DELTARUNE on iPhone. You need a copy of the game bought on Steam.",
+      haveQ: "Do you have the game files from Steam?", haveYes: "Yes, I have the game files", haveNo: "No — sign in with Steam and download",
+      pickTitle: "Select the game files", pickText: "Copy your DELTARUNE folder from Steam (on PC: steamapps/common/DELTARUNE) to the Files app on your iPhone and choose it. iDelta checks the version, downloads small patches (~40 MB) and installs the port. About 2 GB of free space is needed.",
+      pick: "Choose the DELTARUNE folder", back: "Back",
+      steamTitle: "Sign in with Steam", steamText: "iDelta will check that DELTARUNE is in your Steam library and download the game with the port.",
+      steamNeed: ["<b>DELTARUNE</b> is bought on this Steam account.", "In Steam: <b>Profile → Edit Profile → Privacy Settings</b> → <b>“Game details: Public”</b>."],
+      steamLogin: "Sign in with Steam", continueAs: "Continue as", otherAccount: "Use another account", buy: "Buy DELTARUNE on Steam",
+      steamSafe: "You sign in on the official Steam website — iDelta never sees your password.",
+      fakeTitle: "steamcommunity.com", fakeText: "The official Steam sign-in page opens here. This is a preview on a computer — signing in is simulated.",
+      fakeOk: "Continue (simulated)", fakeNo: "Simulate: game not owned", fakePrivate: "Simulate: library hidden",
+      stagesSteam: ["Signing in with Steam", "Checking your library", "Downloading the game and port", "Installing", "Done"],
+      stagesFiles: ["Checking game files", "Installing the port", "Done"],
+      bgNote: "You can leave iDelta — the download continues and you will get a notification when the game is installed. Just don't swipe the app away.", installTitle: "Installing", doneTitle: "Done!", doneText: "DELTARUNE is installed. Have fun!", toGame: "Play",
+      hello: "Hi, ",
+      notOwnedTitle: "DELTARUNE not found", notOwnedText: "This Steam account doesn't own DELTARUNE. Buy the game and try again.",
+      privateTitle: "Your library is hidden", privateText: "Steam doesn't show your games. Make “Game details” public and try again:",
+      blockedTitle: "Access closed", blockedText: "Downloading isn't available for this account. Please contact the port author.",
+      retry: "Try again",
+      help: "Need help? Contact the author", cardRole: "Author of the iDelta port", cardText: "If something doesn't work — message me.",
+      open: "Open", copy: "Copy username", copied: "Copied", of: "of", mb: "MB", mbps: "Mbps", dot: "."
+    },
+    es: {
+      chooseLang: "Elige tu idioma",
+      welcome: "Bienvenido a iDelta", welcomeText: "iDelta ejecuta DELTARUNE en iPhone. Necesitas una copia del juego comprada en Steam.",
+      haveQ: "¿Tienes los archivos del juego de Steam?", haveYes: "Sí, tengo los archivos del juego", haveNo: "No — entrar con Steam y descargar",
+      pickTitle: "Elige los archivos del juego", pickText: "Copia tu carpeta DELTARUNE de Steam (en PC: steamapps/common/DELTARUNE) a la app Archivos del iPhone y elígela. iDelta comprueba la versión, descarga parches pequeños (~40 MB) e instala el port. Se necesitan unos 2 GB libres.",
+      pick: "Elegir la carpeta DELTARUNE", back: "Atrás",
+      steamTitle: "Entrar con Steam", steamText: "iDelta comprobará que DELTARUNE está en tu biblioteca de Steam y descargará el juego con el port.",
+      steamNeed: ["<b>DELTARUNE</b> está comprado en esta cuenta de Steam.", "En Steam: <b>Perfil → Editar perfil → Privacidad</b> → <b>«Detalles de juegos: Público»</b>."],
+      steamLogin: "Entrar con Steam", continueAs: "Continuar como", otherAccount: "Usar otra cuenta", buy: "Comprar DELTARUNE en Steam",
+      steamSafe: "Inicias sesión en la web oficial de Steam: iDelta nunca ve tu contraseña.",
+      fakeTitle: "steamcommunity.com", fakeText: "Aquí se abre la página oficial de inicio de sesión de Steam. Es una vista previa en el ordenador: el inicio de sesión es simulado.",
+      fakeOk: "Continuar (simulado)", fakeNo: "Simular: sin el juego", fakePrivate: "Simular: biblioteca oculta",
+      stagesSteam: ["Entrando con Steam", "Comprobando tu biblioteca", "Descargando el juego y el port", "Instalando", "Listo"],
+      stagesFiles: ["Comprobando archivos", "Instalando el port", "Listo"],
+      bgNote: "Puedes salir de iDelta: la descarga continúa y recibirás una notificación al terminar. Solo no cierres la app deslizándola.", installTitle: "Instalando", doneTitle: "¡Listo!", doneText: "DELTARUNE está instalado. ¡Que lo disfrutes!", toGame: "Jugar",
+      hello: "Hola, ",
+      notOwnedTitle: "DELTARUNE no encontrado", notOwnedText: "Esta cuenta de Steam no tiene DELTARUNE. Compra el juego e inténtalo de nuevo.",
+      privateTitle: "Tu biblioteca está oculta", privateText: "Steam no muestra tus juegos. Haz públicos los «Detalles de juegos» e inténtalo de nuevo:",
+      blockedTitle: "Acceso cerrado", blockedText: "La descarga no está disponible para esta cuenta. Contacta con el autor del port.",
+      retry: "Intentar de nuevo",
+      help: "¿Necesitas ayuda? Escribe al autor", cardRole: "Autor del port iDelta", cardText: "Si algo no funciona, escríbeme.",
+      open: "Abrir", copy: "Copiar usuario", copied: "Copiado", of: "de", mb: "MB", mbps: "Mbps", dot: ","
+    }
+  };
+  var CONTACT = { telegram: "letoxiner", discord: "akitoxin" };
+  var STEAM_URL = "https://store.steampowered.com/app/1671210/DELTARUNE/";
+  function s(k) { return SETUP[uiLang()][k]; }
+  var setupPage = "lang", installKind = "steam", installStage = 0, installPct = 0, steamName = "";
+  var dl = null;   // загрузка: {pct, done, total (МБ), mbps}
+
+  function showSetup(open) {
+    $("setup").classList.toggle("open", open);
+    document.querySelector(".screen").style.display = open ? "none" : "";
+  }
+  function go(page) { setupPage = page; renderSetup(); }
+  function openUrl(url) {
+    if (bridge) send({ cmd: "openURL", url: url });
+    else window.open(url, "_blank");
+  }
+  function el(html) { var d = document.createElement("div"); d.innerHTML = html; return d; }
+  function button(cls, html, onclick) {
+    var b = document.createElement("button");
+    b.className = "btn " + cls;
+    b.innerHTML = html;
+    b.onclick = onclick;
+    return b;
+  }
+  function linkBtn(textValue, onclick) {
+    var b = document.createElement("button");
+    b.className = "link-btn";
+    b.textContent = textValue;
+    b.onclick = onclick;
+    return b;
+  }
+  var STEAM_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" style="width:20px;height:20px"><path d="M12 2a10 10 0 0 0-9.96 9.2l5.35 2.21a2.8 2.8 0 0 1 1.6-.5h.16l2.38-3.45v-.05a3.77 3.77 0 1 1 3.77 3.77h-.09l-3.4 2.42v.13a2.83 2.83 0 0 1-5.6.56L2.43 14.7A10 10 0 1 0 12 2Zm-4.3 15.18-1.23-.5a2.13 2.13 0 1 0 1.16-2.89l1.27.53a1.57 1.57 0 1 1-1.2 2.86Zm9.55-7.42a2.51 2.51 0 1 0-2.5 2.51 2.51 2.51 0 0 0 2.5-2.51Zm-4.4 0a1.89 1.89 0 1 1 1.89 1.89 1.89 1.89 0 0 1-1.89-1.89Z"/></svg>';
+
+  function stagesHtml(names) {
+    var html = '<div class="progress"><i style="width:' + Math.round(installPct) + '%"></i></div>';
+    // строка загрузки под полоской: проценты, мегабайты и скорость
+    if (dl && installKind === "steam" && installStage === 2)
+      html += '<div class="dlinfo">' + Math.floor(dl.pct) + "% · " + dl.done + " " + s("of") + " " + dl.total + " " + s("mb") +
+        (dl.mbps > 0 ? " · " + dl.mbps.toFixed(1).replace(".", s("dot")) + " " + s("mbps") : "") + "</div>";
+    names.forEach(function (name, i) {
+      var cls = i < installStage ? "done" : i === installStage ? "active" : "";
+      html += '<div class="stage ' + cls + '"><span class="dot">' + (i < installStage ? "✓" : "") + "</span>" + name + "</div>";
+    });
+    return html;
+  }
+
+  function renderSetup() {
+    var p = $("setup-panel");
+    p.innerHTML = "";
+    if (setupPage === "lang") {
+      // язык — первым экраном, с понятным всем значком
+      p.appendChild(el('<div style="text-align:center;font-size:44px;line-height:1;margin:4px 0 10px">🌐</div>' +
+        '<h2 style="text-align:center">Language · Язык · Idioma</h2>'));
+      [["en", "English"], ["ru", "Русский"], ["es", "Español"]].forEach(function (l) {
+        p.appendChild(button(l[0] === uiLang() ? "btn-primary" : "btn-secondary", l[1], function () {
+          set("uilang", l[0]);
+          go("welcome");
+        }));
+      });
+    } else if (setupPage === "welcome") {
+      p.appendChild(el("<h2>" + s("welcome") + "</h2><p>" + s("welcomeText") + "</p><p><b>" + s("haveQ") + "</b></p>"));
+      p.appendChild(button("btn-primary", s("haveNo"), function () { go("steam"); }));
+      p.appendChild(button("btn-secondary", s("haveYes"), function () { go("pick"); }));
+      p.appendChild(linkBtn("🌐 " + s("chooseLang"), function () { go("lang"); }));
+    } else if (setupPage === "pick") {
+      p.appendChild(el("<h2>" + s("pickTitle") + "</h2><p>" + s("pickText") + "</p>"));
+      p.appendChild(button("btn-primary", s("pick"), startPick));
+      p.appendChild(linkBtn("← " + s("back"), function () { go("welcome"); }));
+    } else if (setupPage === "steam") {
+      p.appendChild(el("<h2>" + s("steamTitle") + "</h2><p>" + s("steamText") + "</p><ol class='steps'>" +
+        s("steamNeed").map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ol>"));
+      var loginText = state.steam ? s("continueAs") + " " + state.steam.replace(/</g, "&lt;") : s("steamLogin");
+      p.appendChild(button("btn-primary", '<span class="btn-row">' + STEAM_ICON + "<span>" + loginText + "</span></span>", startSteam));
+      if (state.steam) p.appendChild(linkBtn(s("otherAccount"), function () { send({ cmd: "steamLogout" }); state.steam = ""; startSteam(); }));
+      p.appendChild(button("btn-secondary", s("buy"), function () { openUrl(STEAM_URL); }));
+      p.appendChild(el('<p style="font-size:12px;margin:10px 0 0;color:var(--muted)">🔒 ' + s("steamSafe") + "</p>"));
+      p.appendChild(linkBtn("← " + s("back"), function () { go("welcome"); }));
+    } else if (setupPage === "fake-steam") {
+      // ТОЛЬКО предпросмотр на ПК: на iPhone тут открывается настоящая страница Steam (без своих полей ввода)
+      p.appendChild(el('<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;color:var(--muted);font-size:13px">' +
+        STEAM_ICON + "<span>🔒 " + s("fakeTitle") + "</span></div><p>" + s("fakeText") + "</p>"));
+      p.appendChild(button("btn-primary", s("fakeOk"), function () { simulateSteam("ok"); }));
+      p.appendChild(button("btn-secondary", s("fakeNo"), function () { simulateSteam("notowned"); }));
+      p.appendChild(button("btn-secondary", s("fakePrivate"), function () { simulateSteam("private"); }));
+      p.appendChild(linkBtn("← " + s("back"), function () { go("steam"); }));
+    } else if (setupPage === "install") {
+      var names = installKind === "steam" ? s("stagesSteam") : s("stagesFiles");
+      var done = installStage >= names.length - 1;
+      var head = done ? s("doneTitle") : s("installTitle");
+      if (steamName) head = (done ? s("doneTitle") + " " : "") + s("hello") + steamName.replace(/</g, "&lt;");
+      p.appendChild(el("<h2>" + head + "</h2>" + stagesHtml(names)));
+      if (!done && installKind === "steam") p.appendChild(el("<p class=\"bg-note\">" + s("bgNote") + "</p>"));
+      if (done) {
+        p.appendChild(el("<p style='margin-top:10px'>" + s("doneText") + "</p>"));
+        p.appendChild(button("btn-primary", s("toGame"), function () { showSetup(false); if (bridge) send({ cmd: "play" }); }));
+      }
+    } else if (setupPage === "notowned" || setupPage === "private" || setupPage === "blocked") {
+      var k = setupPage;
+      p.appendChild(el("<h2>" + s(k + "Title") + "</h2><p>" + s(k + "Text") + "</p>" +
+        (k === "private" ? "<ol class='steps'><li>" + s("steamNeed")[1] + "</li></ol>" : "")));
+      if (k === "notowned") p.appendChild(button("btn-secondary", s("buy"), function () { openUrl(STEAM_URL); }));
+      if (k !== "blocked") p.appendChild(button("btn-primary", s("retry"), startSteam));
+      p.appendChild(linkBtn(s("help"), function () { go("card"); }));
+    } else if (setupPage === "card") {
+      p.appendChild(el('<div class="card-head"><div class="avatar">L</div><div><div class="card-name">Letoxin</div><div class="card-role">' + s("cardRole") + "</div></div></div><p>" + s("cardText") + "</p>"));
+      var tg = el('<div class="contact"><div class="contact-l"><div class="contact-ico" style="background:#2aabee"><svg viewBox="0 0 24 24" fill="#fff"><path d="M21.5 3.6 2.9 10.8c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.6c.2.6.1.9.8.9.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.2-15c.3-1.3-.5-1.9-1.6-1.4ZM8.8 13.6l9.9-6.2c.5-.3.9-.1.5.2l-8.4 7.6-.3 3.6-1.7-5.2Z"/></svg></div><div>Telegram<small>@' + CONTACT.telegram + "</small></div></div></div>").firstChild;
+      var tgBtn = document.createElement("button");
+      tgBtn.className = "mini";
+      tgBtn.textContent = s("open");
+      tgBtn.onclick = function () { openUrl("https://t.me/" + CONTACT.telegram); };
+      tg.appendChild(tgBtn);
+      p.appendChild(tg);
+      var dc = el('<div class="contact"><div class="contact-l"><div class="contact-ico" style="background:#5865f2"><svg viewBox="0 0 24 24" fill="#fff"><path d="M19.6 5.3A16.5 16.5 0 0 0 15.5 4l-.5 1a15.3 15.3 0 0 0-6 0l-.5-1a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.5 16.7A16.6 16.6 0 0 0 6.5 19l1-1.6a10.8 10.8 0 0 1-1.6-.8l.4-.3a11.8 11.8 0 0 0 11.4 0l.4.3c-.5.3-1 .6-1.6.8l1 1.6a16.6 16.6 0 0 0 5-2.3c.5-4.3-.8-8-2.9-11.4ZM8.7 14.4c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg></div><div>Discord<small>' + CONTACT.discord + "</small></div></div></div>").firstChild;
+      var dcBtn = document.createElement("button");
+      dcBtn.className = "mini";
+      dcBtn.textContent = s("copy");
+      dcBtn.onclick = function () {
+        if (bridge) send({ cmd: "copy", text: CONTACT.discord });
+        else if (navigator.clipboard) navigator.clipboard.writeText(CONTACT.discord);
+        dcBtn.textContent = s("copied");
+        setTimeout(function () { dcBtn.textContent = s("copy"); }, 1500);
+      };
+      dc.appendChild(dcBtn);
+      p.appendChild(dc);
+      p.appendChild(linkBtn("← " + s("back"), function () { go("steam"); }));
+    }
+    if (setupPage !== "card" && setupPage !== "lang" && setupPage !== "install")
+      p.appendChild(linkBtn(s("help"), function () { go("card"); }));
+  }
+
+  // Вход через Steam: на iPhone приложение открывает официальную страницу Steam (ASWebAuthenticationSession),
+  // сервер проверяет библиотеку и возвращает результат в window.iDeltaSteamResult
+  function startSteam() {
+    installKind = "steam";
+    steamName = "";
+    if (bridge) { send({ cmd: "steamLogin" }); return; }
+    go("fake-steam");
+  }
+  function simulateSteam(status) {
+    if (status !== "ok") { window.iDeltaSteamResult({ status: status }); return; }
+    window.iDeltaSteamResult({ status: "ok", name: "Kris" });
+    var steps = [[1, 15], [2, 30], [2, 55], [2, 80], [3, 92], [4, 100]];
+    steps.forEach(function (st, i) { setTimeout(function () { window.iDeltaProgress(st[0], st[1]); }, 800 * (i + 1)); });
+    // имитация загрузки на ПК: 671 МБ, около 40 Мбит/с
+    [2, 3].forEach(function (i) { setTimeout(function () { window.iDeltaDownload(i * 30, i * 201, 671, 38.4 + i); }, 800 * i + 100); });
+  }
+  function startPick() {
+    installKind = "files";
+    steamName = "";
+    if (bridge) { send({ cmd: "pickArchive" }); return; }
+    window.iDeltaProgress(0, 5);
+    [[0, 40], [1, 70], [1, 90], [2, 100]].forEach(function (st, i) { setTimeout(function () { window.iDeltaProgress(st[0], st[1]); }, 800 * (i + 1)); });
+  }
+
+  // Ответы приложения
+  window.iDeltaSteamResult = function (r) {
+    if (r.status === "ok") {
+      steamName = r.name || "";
+      if (r.name) state.steam = r.name;
+      installKind = "steam";
+      window.iDeltaProgress(1, 10);   // вход готов — дальше проверка и загрузка
+    } else go(r.status === "notowned" || r.status === "private" || r.status === "blocked" ? r.status : "steam");
+  };
+  window.iDeltaDownload = function (pct, done, total, mbps) {
+    dl = { pct: pct, done: done, total: total, mbps: mbps };
+    if (setupPage === "install") renderSetup();
+  };
+  window.iDeltaProgress = function (stage, pct) {
+    setupPage = "install";
+    installStage = stage;
+    installPct = pct;
+    renderSetup();
+  };
+  window.iDeltaInstallError = function (message) {
+    go(installKind === "files" ? "pick" : "steam");
+    $("setup-panel").insertBefore(el('<div class="err">' + String(message).replace(/</g, "&lt;") + "</div>"), $("setup-panel").firstChild);
+  };
+  // Приложение передаёт сохранённые настройки, язык устройства и версию
+  window.iDeltaInit = function (data) {
+    if (data.settings) Object.keys(data.settings).forEach(function (k) { state.settings[k] = data.settings[k]; });
+    if (typeof data.deviceRu === "boolean") state.deviceRu = data.deviceRu;
+    if (data.deviceLang) state.deviceLang = String(data.deviceLang).slice(0, 2).toLowerCase();
+    if (data.version) state.version = data.version;
+    if (data.saves) state.saves = data.saves;
+    if (typeof data.steam === "string") state.steam = data.steam;
+    if (typeof data.steamToken === "string") state.steamToken = data.steamToken;
+    if (typeof data.translation === "string") state.translation = data.translation;
+    if (data.translations) state.translations = data.translations;
+    if (typeof data.ownFiles === "boolean") state.ownFiles = data.ownFiles;
+    if (data.variants) state.variants = data.variants;
+    if (typeof data.installed === "boolean") state.installed = data.installed;
+    if (data.install) state.install = data.install;
+    if (typeof data.autobackup === "boolean") state.autobackup = data.autobackup;
+    if (data.backupTime) state.backupTime = data.backupTime;
+    loadNews();
+    if (data.device) state.device = data.device;
+    // значок непрочитанных в почте — сразу и раз в минуту, пока открыт лаунчер
+    loadMail(false);
+    clearInterval(window.__mailBadgeTimer);
+    window.__mailBadgeTimer = setInterval(function () { loadMail(false); }, 60000);
+    // установка идёт (iOS докачивала в фоне) — сразу экран прогресса
+    if (data.installing) { installKind = "steam"; steamName = state.steam; showSetup(true); go("install"); }
+    if (typeof data.icon === "string") state.icon = data.icon;
+    if (typeof data.iconsSupported === "boolean") state.iconsSupported = data.iconsSupported;
+    if (typeof data.canTranslate === "boolean") state.canTranslate = data.canTranslate;
+    if (data.kind) state.kind = data.kind;
+    if (typeof data.gameVersion === "string") state.gameVersion = data.gameVersion;
+    checkUpdates();
+    if (data.installed === false) { setupPage = "lang"; showSetup(true); renderSetup(); }
+    render();
+  };
+
+  render();
+  // Предпросмотр на ПК: #setup или #setup=экран (lang, welcome, steam, fake-steam, install, notowned, private, card),
+  // #settings — открытая панель настроек
+  if (!bridge && location.hash.indexOf("#setup") === 0) {
+    showSetup(true);
+    var page = location.hash.split("=")[1];
+    if (page === "install") { steamName = "Kris"; installStage = 2; installPct = 55; dl = { pct: 45, done: 302, total: 671, mbps: 24.5 }; }
+    if (page) setupPage = page;
+  }
+  if (!bridge) { state.version = "v48"; if (location.search.indexOf("clean") < 0) checkUpdates(); loadNews(); }
+  if (!bridge && location.hash === "#settings") setTimeout(function () { openSheet(true, "settings"); }, 0);
+  // предпросмотр на ПК: переключатель фона по главам (в приложении его нет; ?clean — без него, для скриншотов сайта)
+  if (!bridge && location.search.indexOf("clean") < 0) {
+    var pv = document.createElement("div");
+    pv.style.cssText = "position:fixed;right:12px;bottom:10px;z-index:50;display:flex;gap:4px;align-items:center;font-size:12px;color:#ddd;background:rgba(0,0,0,.55);padding:5px 8px;border-radius:10px";
+    pv.appendChild(document.createTextNode("Фон, глава:"));
+    [1, 2, 3, 4, 5].forEach(function (n) {
+      var b = document.createElement("button");
+      b.textContent = n;
+      b.style.cssText = "border:0;border-radius:6px;padding:3px 8px;cursor:pointer;font:inherit";
+      b.onclick = function () { location.hash = "ch" + n; renderSaves(); };
+      pv.appendChild(b);
+    });
+    document.body.appendChild(pv);
+  }
+  if (!bridge && location.hash === "#mail") setTimeout(function () { $("open-mail").onclick(); }, 600);
+  if (!bridge && location.hash === "#saves") setTimeout(function () { loadSaves(); openSheet(true, "saves"); }, 0);
+  renderSetup();
+  send({ cmd: "ready" });
+})();
+</script>
+</body>
+</html>

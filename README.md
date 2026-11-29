@@ -22,9 +22,13 @@
 
 `app/` — нативная часть приложения для iOS (`arch.mm`) и файлы сборки.
 
-**Not included:** the GameMaker iOS runner (a proprietary YoYo Games library), the port patch, the server, DELTARUNE game files, keys and secrets.
+`patch/` is the port patch, applied with [UndertaleModTool](https://github.com/UnderminersTeam/UndertaleModTool) (`ios_patch.csx` plus GML), the launcher (`launcher.html`) and the packing scripts.
 
-**Не входит в репозиторий:** движок GameMaker для iOS (закрытая библиотека YoYo Games), патч порта, сервер, файлы DELTARUNE, ключи и секреты.
+`patch/` — патч порта (`ios_patch.csx` + GML через UndertaleModTool), лаунчер и упаковка.
+
+**Not included:** the GameMaker iOS runner (a proprietary YoYo Games library), the server, DELTARUNE game files, keys and secrets.
+
+**Не входит в репозиторий:** движок GameMaker для iOS (закрытая библиотека YoYo Games), сервер, файлы DELTARUNE, ключи и секреты.
 
 ## Disclaimer
 
