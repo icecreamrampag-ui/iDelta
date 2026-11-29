@@ -1,0 +1,6 @@
+﻿# не выкладываются: движок GameMaker, файлы игры, ключи, сборки
+*.ipa
+*.ini
+state.json
+progress.json
+node_modules/

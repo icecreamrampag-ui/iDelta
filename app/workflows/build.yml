@@ -1,0 +1,96 @@
+name: build-runner
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fill GameMaker template
+        run: python3 fill.py
+
+      - name: Build DELTARUNE.app (arm64, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project proj/DELTARUNE.xcodeproj -scheme DELTARUNE -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath dd \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error|warning: .*(ld|framework)|BUILD (SUCCEEDED|FAILED)|Undefined symbols|referenced from" | head -200
+
+      - name: Package app
+        if: success()
+        run: |
+          APP=$(find dd/Build/Products -maxdepth 2 -name "DELTARUNE.app" -type d | head -1)
+          file "$APP/DELTARUNE"
+          lipo -info "$APP/DELTARUNE"
+          # минимальная версия iOS, вшитая в бинарник, и в Info.plist (совместимость с разными iPhone)
+          otool -l "$APP/DELTARUNE" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_IPHONEOS" | grep -E "minos|version|sdk" | sed 's/^/MINOS_CHECK /'
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist" | sed 's/^/PLIST_MINOS /'
+          /usr/libexec/PlistBuddy -c "Print :UIRequiredDeviceCapabilities" "$APP/Info.plist" 2>&1 | sed 's/^/PLIST_CAPS /'
+          otool -L "$APP/DELTARUNE" | head -60
+          # TrollStore/AppSync не умеют работать с совсем неподписанным бинарником (TrollStore: ошибка 175).
+          # Ставим ad-hoc подпись — аккаунт Apple не нужен, TrollStore поверх добавит свой обход CoreTrust
+          cat > ent.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>application-identifier</key>
+              <string>com.nullfmc.deltarune</string>
+              <key>get-task-allow</key>
+              <true/>
+              <!-- Не добавлять private-права (no-sandbox, launchapplications): с ними v26 не запускалась
+                   на iPhone 8 Plus (Dopamine + AppSync) -->
+          </dict>
+          </plist>
+          EOF
+          sed -i '' 's/^          //' ent.plist
+          # Тестовая цель шаблона подкладывает XCTest-фреймворки (Apple, iOS 26) и .xctest — игре они не нужны
+          # и мешают TrollStore. Движок статический, от них не зависит
+          rm -rf "$APP/Frameworks" "$APP/PlugIns"
+          rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision"
+          ls -la "$APP"
+          codesign --force --sign - --timestamp=none --entitlements ent.plist --generate-entitlement-der "$APP"
+          codesign -dvvv "$APP" 2>&1 | head -20
+          codesign -d --entitlements - "$APP" 2>&1 | head -20
+          ditto -c -k --keepParent "$APP" DELTARUNE_app.zip
+          # Публичная версия — отдельное приложение (com.idelta.letoxin): ставится рядом с личной,
+          # со своей папкой и сохранениями. Тот же бинарник, другой идентификатор и своя подпись
+          mkdir -p public && cp -R "$APP" public/DELTARUNE.app
+          PAPP=public/DELTARUNE.app
+          rm -rf "$PAPP/_CodeSignature"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.idelta.letoxin" "$PAPP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName iDelta" "$PAPP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string iDelta" "$PAPP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" | sed 's/^/PRIVATE_NAME /'
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PAPP/Info.plist" | sed 's/^/PUBLIC_NAME /'
+          sed 's/com.nullfmc.deltarune/com.idelta.letoxin/' ent.plist > ent_public.plist
+          codesign --force --sign - --timestamp=none --entitlements ent_public.plist --generate-entitlement-der "$PAPP"
+          codesign -d --entitlements - "$PAPP" 2>&1 | grep -i identifier | head -3
+          (cd public && ditto -c -k --keepParent DELTARUNE.app ../iDelta_public_app.zip)
+
+      - name: Upload app
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DELTARUNE_app
+          path: DELTARUNE_app.zip
+
+      - name: Upload public app
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iDelta_public_app
+          path: iDelta_public_app.zip
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build_log
+          path: build.log

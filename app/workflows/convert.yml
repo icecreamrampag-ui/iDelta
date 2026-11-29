@@ -1,0 +1,63 @@
+name: convert
+
+# «Версии игры» в iDelta: изменённые data.win (например, с другим русификатором) -> game.ios порта.
+# Запускает сервер iDelta (Cloudflare Worker) после того, как iPhone загрузил файлы. Тот же UndertaleModTool
+# (релиз utmt) и тот же патч порта (папка porter, её обновляет сборка), что у обычной сборки на ПК.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Номер задания на сервере"
+        required: true
+
+jobs:
+  convert:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      JOB: ${{ github.event.inputs.job }}
+      SERVER: https://idelta.idelta.workers.dev
+      SECRET: ${{ secrets.CONVERT_SECRET }}
+      PATCH_DIR: ${{ github.workspace }}\porter
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - name: UndertaleModTool
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download utmt -R ${{ github.repository }} -p utmt.zip -D $env:RUNNER_TEMP
+          Expand-Archive "$env:RUNNER_TEMP\utmt.zip" -DestinationPath "$env:RUNNER_TEMP\utmt"
+      - name: Convert
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Finish($err) {
+            $q = if ($err) { "&error=" + [uri]::EscapeDataString($err) } else { "" }
+            Invoke-RestMethod -Method Post "$env:SERVER/convert/finish?secret=$env:SECRET&job=$env:JOB$q" -UserAgent "iDelta-convert" | Out-Null
+          }
+          try {
+            $info = Invoke-RestMethod "$env:SERVER/convert/job?secret=$env:SECRET&job=$env:JOB" -UserAgent "iDelta-convert"
+            $cli = "$env:RUNNER_TEMP\utmt\UndertaleModCli.exe"
+            foreach ($name in $info.names) {
+              $src = "$env:RUNNER_TEMP\$name.win"
+              $out = "$env:RUNNER_TEMP\$name.ios"
+              Invoke-WebRequest "$env:SERVER/convert/src?secret=$env:SECRET&job=$env:JOB&name=$name" -OutFile $src -UserAgent "iDelta-convert"
+              Write-Host "$name : $((Get-Item $src).Length) bytes"
+              $env:PATCH_KIND = if ($name -eq 'menu') { 'launcher' } else { 'chapter' }
+              $log = (& $cli load $src -s "$env:PATCH_DIR\ios_patch.csx" -o $out -f | Out-String)
+              if (-not ($log -match 'PATCH_OK') -or -not (Test-Path $out)) {
+                $why = ($log -split "`r?`n" | Where-Object { $_ -match 'rror|xception' } | Select-Object -First 3) -join ' / '
+                throw "$name : патч порта не применился ($why)"
+              }
+              python "$env:GITHUB_WORKSPACE\porter\upload_result.py" $out $name
+              if ($LASTEXITCODE -ne 0) { throw "$name : не удалось загрузить результат" }
+              Remove-Item $src, $out
+            }
+            Finish $null
+          } catch {
+            Write-Host "ОШИБКА: $_"
+            Finish ("$_".Substring(0, [Math]::Min(300, "$_".Length)))
+            exit 1
+          }
