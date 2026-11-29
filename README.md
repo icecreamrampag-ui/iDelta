@@ -30,6 +30,11 @@
 
 **Не входит в репозиторий:** движок GameMaker для iOS (закрытая библиотека YoYo Games), сервер, файлы DELTARUNE, ключи и секреты.
 
+## Is the Steam sign-in safe? / Безопасен ли вход через Steam?
+
+**Yes. iDelta never sees your Steam password.** The sign-in opens Steam's own official page (`steamcommunity.com`) in the system's secure sign-in window (`ASWebAuthenticationSession`). That's the same window apps use for "Sign in with Google/Apple". Steam returns only your public account ID. The server uses it to check that DELTARUNE is in your library. You can read the code yourself: [`idelta_steamWebLogin` in app/arch.mm](app/arch.mm#L1495).
+
+**Да. Пароль от Steam iDelta не видит.** Вход открывает официальную страницу Steam (`steamcommunity.com`) в системном защищённом окне iOS (`ASWebAuthenticationSession`). Это то же окно, что и у «Войти через Google/Apple». Steam возвращает только публичный ID аккаунта, по нему сервер проверяет, есть ли у вас DELTARUNE. Код можно проверить самому: [`idelta_steamWebLogin` в app/arch.mm](app/arch.mm#L1495).
 ## Disclaimer
 
 iDelta is an unofficial fan project and is not affiliated with Toby Fox. DELTARUNE © Toby Fox. iDelta does not distribute the game.
